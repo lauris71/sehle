@@ -78,7 +78,7 @@ program_class_init (SehleProgramClass *klass)
 static void
 program_init (SehleProgramClass *klass, SehleProgram *prog)
 {
-	az_object_list_setup (&prog->shaders, SEHLE_TYPE_SHADER, 0);
+	az_object_list_setup (&prog->shaders, SEHLE_TYPE_SHADER);
 }
 
 static void
