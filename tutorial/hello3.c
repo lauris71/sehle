@@ -186,6 +186,7 @@ create_sphere(SehleStaticMesh *mesh, SehleEngine *engine)
 int
 main(int argc, const char **argv)
 {
+    az_init();
     /* Initialize SDL */
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) < 0) {
         fprintf(stderr, "Cannot initialize SDL\n");

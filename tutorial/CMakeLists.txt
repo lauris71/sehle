@@ -65,8 +65,11 @@ target_link_libraries(fire
 
 include_directories(
     ${CMAKE_SOURCE_DIR}/arikkei
+    ${CMAKE_SOURCE_DIR}/../arikkei
     ${CMAKE_SOURCE_DIR}/az
+    ${CMAKE_SOURCE_DIR}/../az
     ${CMAKE_SOURCE_DIR}/elea
+    ${CMAKE_SOURCE_DIR}/../elea
     ${CMAKE_SOURCE_DIR}/sehle
     ${CMAKE_SOURCE_DIR}/nr
     ${SDL2_INCLUDE_DIRS}

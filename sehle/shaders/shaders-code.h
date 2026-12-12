@@ -79,13 +79,13 @@ extern const char occlusion_vertex_txt_0_data[];
 extern unsigned int occlusion_vertex_txt_0_size;
 extern uint64_t occlusion_vertex_txt_size;
 
-extern const char overlay_vertex_glsl_0_data[];
-extern unsigned int overlay_vertex_glsl_0_size;
-extern uint64_t overlay_vertex_glsl_size;
-
 extern const char overlay_fragment_glsl_0_data[];
 extern unsigned int overlay_fragment_glsl_0_size;
 extern uint64_t overlay_fragment_glsl_size;
+
+extern const char overlay_vertex_glsl_0_data[];
+extern unsigned int overlay_vertex_glsl_0_size;
+extern uint64_t overlay_vertex_glsl_size;
 
 extern const char particles_fragment_txt_0_data[];
 extern unsigned int particles_fragment_txt_0_size;
@@ -102,6 +102,10 @@ extern uint64_t plain_fragment_txt_size;
 extern const char plain_vertex_txt_0_data[];
 extern unsigned int plain_vertex_txt_0_size;
 extern uint64_t plain_vertex_txt_size;
+
+extern const char point_attenuation_glsl_0_data[];
+extern unsigned int point_attenuation_glsl_0_size;
+extern uint64_t point_attenuation_glsl_size;
 
 extern const char postprocess_blur4x4_fragment_txt_0_data[];
 extern unsigned int postprocess_blur4x4_fragment_txt_0_size;

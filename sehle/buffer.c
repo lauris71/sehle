@@ -40,11 +40,12 @@ unsigned int
 sehle_buffer_get_type (void)
 {
 	if (!buffer_type) {
-		buffer_class = (SehleBufferClass *) az_register_type (&buffer_type, (const unsigned char *) "SehleBuffer", SEHLE_TYPE_RESOURCE, sizeof (SehleBufferClass), sizeof (SehleBuffer), AZ_FLAG_ABSTRACT,
+		az_register_type (&buffer_type, (const unsigned char *) "SehleBuffer", SEHLE_TYPE_RESOURCE, sizeof (SehleBufferClass), sizeof (SehleBuffer), AZ_FLAG_ABSTRACT,
 			0, 0,
 			(void (*) (AZClass *)) buffer_class_init,
 			NULL,
 			(void (*) (const AZImplementation *, void *)) buffer_finalize);
+		buffer_class = (SehleBufferClass *) AZ_CLASS_FROM_TYPE(buffer_type);
 		parent_class = (SehleResourceClass *) az_class_parent((AZClass *) buffer_class);
 	}
 	return buffer_type;

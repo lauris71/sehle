@@ -14,6 +14,8 @@
 
 #include "pixblock.h"
 
+#include <az/extend.h>
+
 /* Memory management */
 
 uint8_t *nr_pixelstore_4K_new (int clear, unsigned char val);

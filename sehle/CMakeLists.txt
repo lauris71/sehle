@@ -5,23 +5,40 @@ if(NOT HAS_NR)
 	set(NR_SOURCES ${PROJECT_SOURCE_DIR}/nr/pixblock.c)
 endif()
 
-SET(SHADER_SOURCES
-	${PROJECT_SOURCE_DIR}/sehle/shaders/shaders-dict.c
-	${PROJECT_SOURCE_DIR}/sehle/shaders/shaders-dict.h
-	${PROJECT_SOURCE_DIR}/sehle/shaders/shaders-code.c
-	${PROJECT_SOURCE_DIR}/sehle/shaders/shaders-code.h
+file(GLOB SHADER_INPUT_FILES
+	${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.txt
+	${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.glsl
 )
 
-find_program(RC666 NAMES rc666
-    PATHS
-        ${CMAKE_SOURCE_DIR}/build/rc666
-        ${CMAKE_SOURCE_DIR}/rc666/build
-)
-message("RC666: ${RC666}")
+set(SHADER_CODE_C ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shaders-code.c)
+set(SHADER_CODE_H ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shaders-code.h)
+set(SHADER_DICT_C ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shaders-dict.c)
+set(SHADER_DICT_H ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shaders-dict.h)
 
-if(RC666)
-	add_subdirectory(shaders)
-endif()
+set(SHADER_SOURCES
+	${SHADER_CODE_C}
+	${SHADER_CODE_H}
+	${SHADER_DICT_C}
+	${SHADER_DICT_H}
+)
+
+foreach(SHADER_FILE ${SHADER_INPUT_FILES})
+	get_filename_component(SHADER_NAME ${SHADER_FILE} NAME)
+	list(APPEND SHADER_NAMES ${SHADER_NAME})
+endforeach()
+
+add_custom_command(
+	OUTPUT ${SHADER_SOURCES}
+	COMMAND rc666 -data shaders-code -dictionary shaders-dict
+		-dictlookupmethod sehle_get_map -dictfreemethod sehle_free_map
+		-dir ${CMAKE_CURRENT_SOURCE_DIR}/shaders
+		${SHADER_NAMES}
+	DEPENDS rc666 ${SHADER_INPUT_FILES}
+	WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/shaders
+	COMMENT "Compiling inline shaders with rc666"
+)
+
+add_custom_target(shader_generation ALL DEPENDS ${SHADER_SOURCES})
 
 ADD_LIBRARY(sehle STATIC
 	sehle.h
@@ -80,25 +97,14 @@ ADD_LIBRARY(sehle STATIC
 
 target_include_directories(sehle PUBLIC
 	${CMAKE_SOURCE_DIR}/arikkei
+	${CMAKE_SOURCE_DIR}/../arikkei
 	${CMAKE_SOURCE_DIR}/az
+	${CMAKE_SOURCE_DIR}/../az
 	${CMAKE_SOURCE_DIR}/elea
+	${CMAKE_SOURCE_DIR}/../elea
 	${CMAKE_SOURCE_DIR}/nr
 	${CMAKE_SOURCE_DIR}/sehle
 	${PROJECT_SOURCE_DIR}
 )
 
-set(SHADER_DICT_C ${PROJECT_SOURCE_DIR}/sehle/shaders-dict.c)
-set(SHADER_DICT_H ${PROJECT_SOURCE_DIR}/sehle/shaders-dict.h)
-
-#if(RC666)
-#message("Shader dict c: ${SHADER_DICT_C}")
-#message("Shader dict h: ${SHADER_DICT_H}")
-#add_custom_command(
-#   OUTPUT ${SHADER_DICT_C} ${SHADER_DICT_H}
-#   WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/shaders
-#   #COMMAND  rc666 -dictionary shaders-dict -skipdictheader -dictlookupmethod getMap -data shaders-code -files shaders.txt
-#   COMMAND  ${RC666} -dictionary shaders-dict -dictlookupmethod getMap -data shaders-code -dir ${PROJECT_SOURCE_DIR}/shaders depth-vertex.txt depth-fragment.txt
-#   DEPENDS ${SHADER_SOURCES}
-#)
-#endif()
-
+add_dependencies(sehle shader_generation)

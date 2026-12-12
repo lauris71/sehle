@@ -436,6 +436,7 @@ fire_initialize(FireImpl *impl, FireInst *inst, SehleEngine *engine)
 int
 main(int argc, const char **argv)
 {
+    az_init();
     setup_sdl();
 
     /* 
