@@ -23,6 +23,10 @@ typedef struct _SehleShaderClass SehleShaderClass;
 
 #include <sehle/resource.h>
 
+#ifdef SEHLE_VULKAN
+typedef struct _SehleVkShader SehleVkShader;
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -31,6 +35,10 @@ struct _SehleShader {
 	SehleResource resource;
 	unsigned int shader_type;
 	unsigned char *code;
+#ifdef SEHLE_VULKAN
+	/* Vulkan shader module (NULL until built). */
+	SehleVkShader *vk;
+#endif
 };
 
 struct _SehleShaderClass {

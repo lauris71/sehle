@@ -1,0 +1,42 @@
+layout(set=0, binding=0, std140) uniform SehleParams {
+	vec4 vp2t;
+	mat4 map_rprojection;
+	vec4 colors[4];
+};
+
+layout(set=0, binding=1) uniform sampler2D depthSampler;
+layout(set=0, binding=2) uniform sampler2D particleSampler;
+layout(set=0, binding=3) uniform sampler2D gradientSampler;
+
+layout(location=2) in vec2 interpolatedTexCoord;
+layout(location=0) in vec3 interpolatedVertexEye;
+layout(location=5) in float interpolatedAge;
+
+layout(location=0) out vec4 color_fragment;
+
+void main()
+{
+	// Normalized screen / texture lookup coordinates
+	vec2 tlc = gl_FragCoord.xy * vp2t.xy + vp2t.zw;
+	float Zw =  texture(depthSampler, tlc).x;
+	// Denormalized eye coordinates
+	vec4 vertexEyeDN = map_rprojection * vec4(tlc, Zw, 1.0);
+	vec4 vertexEye = vertexEyeDN / vertexEyeDN.w;
+
+	float delta = interpolatedVertexEye.z - vertexEye.z;
+
+	const float bias = 0.5 / 64.0;
+	const float scale = 1.0 - 1.0 / 64.0;
+	float gradpos = bias + scale * interpolatedAge;
+	vec4 mask = texture (particleSampler, interpolatedTexCoord);
+	vec4 c0 = textureLod (gradientSampler, vec2(gradpos, 0.125), 0) * colors[0];
+	vec4 c1 = textureLod (gradientSampler, vec2(gradpos, 0.375), 0) * colors[1];
+	vec4 c2 = textureLod (gradientSampler, vec2(gradpos, 0.625), 0) * colors[2];
+	vec4 c3 = textureLod (gradientSampler, vec2(gradpos, 0.875), 0) * colors[3];
+	vec3 color = mask.r * c0.rgb + mask.g * c1.rgb + mask.b * c2.rgb;
+	float alpha = mask.a * c3.a;
+
+	alpha *= clamp (delta, 0.0, 1.0);
+
+	color_fragment = vec4(color, alpha);
+}

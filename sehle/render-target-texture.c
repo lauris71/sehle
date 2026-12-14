@@ -22,6 +22,14 @@ static const int debug = 0;
 
 #include "render-target-texture.h"
 
+#ifdef SEHLE_VULKAN
+#include <sehle/vk/vulkan-internal.h>
+#include <sehle/vk/vulkan-render-target.h>
+#include <sehle/vk/vulkan-texture.h>
+
+static void render_target_texture_build_vk (SehleRenderTargetTexture *ttex);
+#endif
+
 static void render_target_texture_class_init (SehleRenderTargetTextureClass *klass);
 static void render_target_texture_finalize (SehleRenderTargetTextureClass *klass, SehleRenderTargetTexture *tgt);
 
@@ -66,6 +74,9 @@ render_target_texture_build (SehleResource *res)
 {
 	SehleRenderTargetTexture *ttex = (SehleRenderTargetTexture *) res;
 
+#ifdef SEHLE_VULKAN
+	render_target_texture_build_vk (ttex);
+#else
 	if ((ttex->texture_format != SEHLE_TEXTURE_RGB) && (ttex->texture_format != SEHLE_TEXTURE_RGBA)) {
 		fprintf (stderr, "render_target_texture_build: Invalid texture format (%u)\n", ttex->texture_format);
 		sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_INVALID);
@@ -128,7 +139,63 @@ render_target_texture_build (SehleResource *res)
 	}
 
 	glBindFramebuffer (GL_FRAMEBUFFER, 0);
+#endif
 }
+
+#ifdef SEHLE_VULKAN
+static void
+render_target_texture_build_vk (SehleRenderTargetTexture *ttex)
+{
+	SehleResource *res = &ttex->render_target.resource;
+	SehleVkEngine *vk = res->engine->vk;
+
+	VkImageView color_view = VK_NULL_HANDLE;
+	VkFormat color_format = VK_FORMAT_UNDEFINED;
+	VkImageView depth_view = VK_NULL_HANDLE;
+	VkFormat depth_format = VK_FORMAT_UNDEFINED;
+
+	if (ttex->texcolor) {
+		ttex->texcolor->texture.resource.state |= SEHLE_TEXTURE_RENDER_TARGET;
+		if (sehle_resource_is_modified (&ttex->texcolor->texture.resource)) {
+			sehle_resource_build (&ttex->texcolor->texture.resource);
+		}
+		if (sehle_resource_is_invalid (&ttex->texcolor->texture.resource) || !ttex->texcolor->texture.vk) {
+			sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_INVALID);
+			return;
+		}
+		color_view = sehle_vk_texture_view (ttex->texcolor->texture.vk);
+		color_format = sehle_vk_texture_get_format (ttex->texcolor->texture.vk);
+	}
+
+	if (ttex->has_depth && ttex->texdepth) {
+		ttex->texdepth->texture.resource.state |= SEHLE_TEXTURE_RENDER_TARGET;
+		if (sehle_resource_is_modified (&ttex->texdepth->texture.resource)) {
+			sehle_resource_build (&ttex->texdepth->texture.resource);
+		}
+		if (sehle_resource_is_invalid (&ttex->texdepth->texture.resource) || !ttex->texdepth->texture.vk) {
+			sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_INVALID);
+			return;
+		}
+		depth_view = sehle_vk_texture_view (ttex->texdepth->texture.vk);
+		depth_format = sehle_vk_texture_get_format (ttex->texdepth->texture.vk);
+	}
+
+	if ((color_view == VK_NULL_HANDLE) && (depth_view == VK_NULL_HANDLE)) {
+		fprintf (stderr, "render_target_texture_build_vk: no attachments\n");
+		sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_INVALID);
+		return;
+	}
+
+	if (!ttex->render_target.vk) {
+		ttex->render_target.vk = sehle_vk_render_target_new (vk);
+	}
+	sehle_vk_render_target_configure (ttex->render_target.vk,
+		ttex->render_target.width, ttex->render_target.height,
+		color_format, color_view, depth_format, depth_view);
+
+	sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_READY);
+}
+#endif
 
 SehleRenderTargetTexture *sehle_render_target_texture_new_full (SehleEngine *engine, unsigned int width, unsigned int height,
 	unsigned int has_color, SehleTexture2D *color_texture, unsigned int texture_format, unsigned int channel_format,
@@ -177,6 +244,17 @@ SehleRenderTargetTexture *sehle_render_target_texture_new_full (SehleEngine *eng
 			}
 			sehle_texture_2d_set_size (ttex->texdepth, width, height);
 		}
+#ifdef SEHLE_VULKAN
+		else {
+			/* Vulkan has no renderbuffer object; use a private depth texture so
+			 * the attachment is a samplable VkImage built with
+			 * DEPTH_STENCIL_ATTACHMENT usage. */
+			ttex->texdepth = sehle_texture_2d_new (engine, NULL);
+			sehle_texture_2d_set_format (ttex->texdepth, depth_format, depth_channel, SEHLE_TEXTURE_COLOR_SPACE_LINEAR);
+			sehle_texture_2d_set_filter (ttex->texdepth, SEHLE_TEXTURE_FILTER_LINEAR, SEHLE_TEXTURE_FILTER_LINEAR);
+			sehle_texture_2d_set_size (ttex->texdepth, width, height);
+		}
+#endif
 	}
 
 	sehle_resource_set_sate (&ttex->render_target.resource, SEHLE_RESOURCE_STATE_MODIFIED);

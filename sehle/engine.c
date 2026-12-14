@@ -38,6 +38,15 @@ static const int debug = 0;
 #include "program-overlay.h"
 #include "material-control.h"
 
+#ifdef SEHLE_VULKAN
+#include <sehle/vk/vulkan-internal.h>
+#include <sehle/vk/vulkan-render-pass.h>
+#include <sehle/vk/vulkan-swapchain.h>
+#include <sehle/vk/vulkan-post-process.h>
+#include <sehle/vk/vulkan-texture.h>
+#include <sehle/render-target-texture.h>
+#endif
+
 SehleVertexArray *sehle_build_geometry(SehleEngine *engine, unsigned int type);
 
 static void engine_class_init(SehleEngineClass *klass);
@@ -80,13 +89,26 @@ engine_finalize(SehleEngineClass *klass, SehleEngine *engine) {
             az_object_unref((AZObject *) engine->varrays[i]);
         }
     }
+    // Free all cached resources (programs/shader modules, buffers, textures,
+    // render targets) before the device is destroyed so their Vulkan objects
+    // can be released.
     az_instance_delete(SEHLE_TYPE_RESOURCE_MANAGER, engine->resources);
+#ifdef SEHLE_VULKAN
+    if (engine->vk) {
+        sehle_vk_engine_delete(engine->vk);
+        engine->vk = NULL;
+    }
+#endif
 }
 
 static unsigned int glew_initialized = 0;
 
 SehleEngine *
 sehle_engine_new(void) {
+#ifndef SEHLE_VULKAN
+    /* GLEW requires a current GL context; the Vulkan path has none. In a
+     * Vulkan-enabled build, GL contexts are initialized lazily in
+     * sehle_engine_ensure_started() once an OpenGL window exists. */
     if (!glew_initialized) {
         GLenum err = glewInit();
         if (err != GLEW_OK) {
@@ -100,8 +122,25 @@ sehle_engine_new(void) {
         glEnable(GL_FRAMEBUFFER_SRGB);
         SEHLE_CHECK_ERRORS(0);
     }
+#endif
     SehleEngine *engine = (SehleEngine *) az_instance_new(SEHLE_TYPE_ENGINE);
     engine->resources = sehle_resource_manager_new();
+
+#ifdef SEHLE_VULKAN
+    /* Create the Vulkan backend. Validation defaults ON when it is compiled in
+     * (SEHLE_VK_VALIDATION); set SEHLE_VULKAN_VALIDATE=0 to disable it at
+     * runtime. A failure leaves engine->vk == NULL and the GL path intact. */
+    unsigned int validate = 0;
+#ifdef SEHLE_VK_VALIDATION
+    validate = 1;
+    const char *env = getenv("SEHLE_VULKAN_VALIDATE");
+    if (env && env[0] == '0') validate = 0;
+#endif
+    engine->vk = sehle_vk_engine_new(validate);
+    /* The Vulkan device is ready as soon as the backend exists (resources only
+     * need the device, not a surface); gate resource builds on `running`. */
+    if (engine->vk) engine->running = 1;
+#endif
 
     return engine;
 }
@@ -205,6 +244,112 @@ sehle_engine_lookup_resource(SehleEngine *engine, unsigned int type, const unsig
     if (!id) return NULL;
     return sehle_resource_manager_lookup(engine->resources, type, id);
 }
+
+#ifdef SEHLE_VULKAN
+
+VkInstance
+sehle_engine_get_vk_instance(SehleEngine *engine) {
+    arikkei_return_val_if_fail(engine != NULL, VK_NULL_HANDLE);
+    arikkei_return_val_if_fail(engine->vk != NULL, VK_NULL_HANDLE);
+    return engine->vk->instance;
+}
+
+unsigned int
+sehle_engine_setup_surface(SehleEngine *engine, VkSurfaceKHR surface) {
+    arikkei_return_val_if_fail(engine != NULL, 0);
+    arikkei_return_val_if_fail(engine->vk != NULL, 0);
+    arikkei_return_val_if_fail(surface != VK_NULL_HANDLE, 0);
+
+    SehleVkEngine *vk = engine->vk;
+    vk->surface = surface;
+
+    VkFormat format;
+    VkColorSpaceKHR color_space;
+    VkPresentModeKHR present_mode;
+    VkExtent2D extent;
+    if (!sehle_vk_swapchain_query_surface(vk, surface, &format, &color_space, &present_mode, &extent)) {
+        fprintf(stderr, "sehle_engine_setup_surface: cannot query surface\n");
+        return 0;
+    }
+    vk->present_family = vk->graphics_family;
+    vk->present_queue = vk->graphics_queue;
+
+    vk->present_render_pass = sehle_vk_render_pass_new_present(vk, format);
+    if (!vk->present_render_pass) return 0;
+
+    vk->swapchain = sehle_vk_swapchain_new(vk, surface, format, color_space, present_mode, extent, vk->present_render_pass);
+    if (!vk->swapchain) return 0;
+
+    return 1;
+}
+
+void
+sehle_engine_update_surface(SehleEngine *engine, VkSurfaceKHR surface) {
+    arikkei_return_if_fail(engine != NULL);
+    arikkei_return_if_fail(engine->vk != NULL);
+    SehleVkEngine *vk = engine->vk;
+    if (surface == VK_NULL_HANDLE) return;
+
+    vkDeviceWaitIdle(vk->device);
+
+    SehleVkSwapchain *old = vk->swapchain;
+    vk->swapchain = NULL;
+
+    VkFormat format;
+    VkColorSpaceKHR color_space;
+    VkPresentModeKHR present_mode;
+    VkExtent2D extent;
+    if (!sehle_vk_swapchain_query_surface(vk, surface, &format, &color_space, &present_mode, &extent)) {
+        fprintf(stderr, "sehle_engine_update_surface: cannot query surface\n");
+        vk->swapchain = old;
+        return;
+    }
+
+    /* Reuse the render pass if the surface format is unchanged. */
+    if (!vk->present_render_pass || vk->present_render_pass->format != format) {
+        if (vk->present_render_pass) sehle_vk_render_pass_delete(vk->present_render_pass);
+        vk->present_render_pass = sehle_vk_render_pass_new_present(vk, format);
+        if (!vk->present_render_pass) { vk->swapchain = old; return; }
+    }
+
+    if (old) sehle_vk_swapchain_delete(old);
+    vk->swapchain = sehle_vk_swapchain_new(vk, surface, format, color_space, present_mode, extent, vk->present_render_pass);
+}
+
+void
+sehle_engine_wait_idle(SehleEngine *engine) {
+    if (engine && engine->vk) vkDeviceWaitIdle(engine->vk->device);
+}
+
+unsigned int
+sehle_engine_present_render_target(SehleEngine *engine, SehleRenderTarget *tgt) {
+    arikkei_return_val_if_fail(engine != NULL, 0);
+    arikkei_return_val_if_fail(engine->vk != NULL, 0);
+    arikkei_return_val_if_fail(tgt != NULL, 0);
+    SehleVkEngine *vk = engine->vk;
+    if (!vk->swapchain || !vk->present_render_pass) return 0;
+
+    if (!sehle_resource_is_ready(&tgt->resource)) {
+        sehle_resource_build(&tgt->resource);
+    }
+    if (!tgt->vk) return 0;
+
+    /* The color attachment is a SehleRenderTargetTexture. */
+    SehleRenderTargetTexture *ttex = (SehleRenderTargetTexture *) SEHLE_RENDER_TARGET_TEXTURE(tgt);
+    if (!ttex || !ttex->texcolor || !ttex->texcolor->texture.vk) return 0;
+    SehleVkTexture *vtex = ttex->texcolor->texture.vk;
+
+    /* Lazily create the engine-owned post-process. */
+    if (!vk->post_process) {
+        vk->post_process = sehle_vk_post_process_new(vk);
+        if (!vk->post_process) return 0;
+    }
+
+    return sehle_vk_swapchain_present_texture(vk->swapchain, vk->post_process,
+        sehle_vk_texture_view(vtex), sehle_vk_texture_sampler(vtex));
+}
+
+#endif /* SEHLE_VULKAN */
 
 
 // For some reason VS2010 rand() always gives the same number...

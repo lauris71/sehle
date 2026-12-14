@@ -24,6 +24,10 @@ static const int debug = 0;
 
 #include "texture.h"
 
+#ifdef SEHLE_VULKAN
+#include <sehle/vk/vulkan-texture.h>
+#endif
+
 static void texture_class_init (SehleTextureClass *klass);
 static void texture_init (SehleTextureClass *klass, SehleTexture *tex);
 static void texture_finalize (SehleTextureClass *klass, SehleTexture *tex);
@@ -65,10 +69,17 @@ static void
 texture_shutdown (AZObject *obj)
 {
 	SehleTexture *tex = (SehleTexture *) obj;
+#ifdef SEHLE_VULKAN
+	if (tex->vk) {
+		sehle_vk_texture_delete (tex->vk);
+		tex->vk = NULL;
+	}
+#else
 	if (tex->resource.gl_handle) {
 		glDeleteTextures (1, &tex->resource.gl_handle);
 		tex->resource.gl_handle = 0;
 	}
+#endif
 	((AZObjectClass *) parent_class)->shutdown (obj);
 }
 

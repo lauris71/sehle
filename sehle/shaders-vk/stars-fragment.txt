@@ -1,0 +1,10 @@
+layout(location=0) in vec4 starColor;
+
+layout(location=0) out vec4 color_fragment;
+
+void main()
+{
+	vec2 coord = gl_PointCoord - vec2(0.5);
+	if (length(coord) > 0.5) discard;
+	color_fragment = starColor;
+}

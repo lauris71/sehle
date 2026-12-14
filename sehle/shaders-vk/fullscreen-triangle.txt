@@ -1,0 +1,21 @@
+layout(location=0) out vec2 interpolatedTexCoord;
+
+/*
+ * Fullscreen triangle with no vertex attributes; the three vertices are
+ * generated from gl_VertexIndex. Vulkan framebuffer origin is top-left, so
+ * sampling the offscreen framebuffer with these coordinates is a pass-through
+ * (the offscreen and swap-chain framebuffers share the same origin).
+ */
+void main()
+{
+	vec2 pos;
+	if (gl_VertexIndex == 0) {
+		pos = vec2(-1.0, -1.0);
+	} else if (gl_VertexIndex == 1) {
+		pos = vec2(3.0, -1.0);
+	} else {
+		pos = vec2(-1.0, 3.0);
+	}
+	gl_Position = vec4(pos, 0.0, 1.0);
+	interpolatedTexCoord = pos * 0.5 + 0.5;
+}

@@ -27,6 +27,12 @@ static const int debug = 0;
 
 #include "shaders-dict.h"
 
+#ifdef SEHLE_VULKAN
+#include "shaders-vk-dict.h"
+#include <sehle/vk/vulkan-internal.h>
+#include <sehle/vk/vulkan-shader.h>
+#endif
+
 #include "engine.h"
 #include "shader.h"
 
@@ -64,9 +70,16 @@ shader_class_init (SehleShaderClass *klass)
 static void
 shader_finalize (SehleShaderClass *klass, SehleShader *shader)
 {
+#ifdef SEHLE_VULKAN
+	if (shader->vk) {
+		sehle_vk_shader_delete (shader->vk);
+		shader->vk = NULL;
+	}
+#else
 	if (shader->resource.gl_handle) {
 		glDeleteShader (shader->resource.gl_handle);
 	}
+#endif
 	if (shader->code) {
 		free (shader->code);
 	}
@@ -76,6 +89,22 @@ static void
 shader_build (SehleResource *res)
 {
 	SehleShader *shader = (SehleShader *) res;
+#ifdef SEHLE_VULKAN
+	if (shader->vk) {
+		sehle_vk_shader_delete (shader->vk);
+		shader->vk = NULL;
+	}
+	if (!shader->code || sehle_resource_is_invalid (res)) {
+		sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_INVALID);
+		return;
+	}
+	shader->vk = sehle_vk_shader_new (res->engine->vk, shader->shader_type, shader->code, (unsigned int) strlen ((const char *) shader->code));
+	if (!shader->vk) {
+		sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_INVALID);
+		return;
+	}
+	sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_READY);
+#else
 	static const int gl_types[] = { GL_VERTEX_SHADER, GL_TESS_CONTROL_SHADER, GL_TESS_EVALUATION_SHADER, GL_GEOMETRY_SHADER, GL_FRAGMENT_SHADER };
 	if (shader->resource.gl_handle) return;
 	if (!shader->code || sehle_resource_is_invalid (res)) return;
@@ -113,15 +142,23 @@ shader_build (SehleResource *res)
 		if (debug) fprintf (stderr, " finished\n");
 	}
 	sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_READY);
+#endif
 }
 
 static void
 sehle_shader_clear (SehleShader *shader)
 {
+#ifdef SEHLE_VULKAN
+	if (shader->vk) {
+		sehle_vk_shader_delete (shader->vk);
+		shader->vk = NULL;
+	}
+#else
 	if (shader->resource.gl_handle) {
 		glDeleteShader (shader->resource.gl_handle);
 		shader->resource.gl_handle = 0;
 	}
+#endif
 	if (shader->code) {
 		free (shader->code);
 		shader->code = NULL;
@@ -214,6 +251,15 @@ sehle_shader_fetch_from_file (SehleEngine *engine, const char *filename, unsigne
 const uint8_t *
 sehle_shader_map (const uint8_t *key, unsigned int *size, unsigned int *is_map)
 {
+#ifdef SEHLE_VULKAN
+	/* Resolve from the embedded Vulkan shader dictionary. */
+	const unsigned char *cdata = sehle_get_vk_map (key, size);
+	if (!cdata) {
+		fprintf (stderr, "sehle_shader_map: Cannot map Vulkan shader %s\n", key);
+	}
+	if (is_map) *is_map = 0;
+	return cdata;
+#else
 	const unsigned char *cdata = NULL;
 	for (unsigned int i = 0; i < n_paths; i++) {
 		const uint8_t *srcs[] = {paths[i], key};
@@ -233,6 +279,7 @@ sehle_shader_map (const uint8_t *key, unsigned int *size, unsigned int *is_map)
 	}
 	if (is_map) *is_map = 0;
 	return cdata;
+#endif
 }
 
 

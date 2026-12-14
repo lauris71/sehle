@@ -19,6 +19,13 @@ static const int debug = 1;
 #include "engine.h"
 #include "buffer.h"
 
+#ifdef SEHLE_VULKAN
+#include <sehle/vk/vulkan-internal.h>
+#include <sehle/vk/vulkan-buffer.h>
+
+static void buffer_build_vk (SehleBuffer *buf);
+#endif
+
 /*
 * !DATA && !GL_UP_TO_DATE - no data set/not mapped
 * !DATA &&  GL_UP_TO_DATE - not mapped
@@ -71,18 +78,54 @@ buffer_shutdown (AZObject *obj)
 	if (debug && SEHLE_BUFFER_IS_MAPPED (buf)) {
 		fprintf (stderr, "buffer_finalize: deleting mapped buffer: %s (state %x)\n", buf->resource.id, buf->resource.state);
 	}
+#ifdef SEHLE_VULKAN
+	if (buf->vk) {
+		sehle_vk_buffer_delete (buf->vk);
+		buf->vk = NULL;
+	}
+#else
 	if (buf->resource.gl_handle) {
 		glDeleteBuffers (1, &buf->resource.gl_handle);
 		SEHLE_CHECK_ERRORS (0);
 		buf->resource.gl_handle = 0;
 	}
+#endif
 	parent_class->active_object_class.object_class.shutdown (obj);
 }
+
+#ifdef SEHLE_VULKAN
+static void
+buffer_build_vk (SehleBuffer *buf)
+{
+	SehleVkEngine *vk = buf->resource.engine->vk;
+	VkDeviceSize size = (VkDeviceSize) buf->n_elements * buf->stride * buf->element_size;
+	VkBufferUsageFlags usage = (buf->gl_type == GL_ELEMENT_ARRAY_BUFFER) ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT : VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+
+	if (buf->vk && (sehle_vk_buffer_size (buf->vk) != size)) {
+		sehle_vk_buffer_delete (buf->vk);
+		buf->vk = NULL;
+	}
+	if (!buf->vk) {
+		buf->vk = sehle_vk_buffer_new (vk, size, usage, buf->usage);
+	}
+
+	if (buf->values && (buf->resource.state & SEHLE_BUFFER_PRIVATE_STORAGE)) {
+		sehle_vk_buffer_upload (buf->vk, buf->values, size);
+		free (buf->values);
+		buf->values = NULL;
+		buf->resource.state &= ~SEHLE_BUFFER_PRIVATE_STORAGE;
+	}
+}
+#endif
 
 static void
 buffer_build (SehleResource *res)
 {
 	SehleBuffer *buf = (SehleBuffer *) res;
+#ifdef SEHLE_VULKAN
+	buffer_build_vk (buf);
+	sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_READY);
+#else
 	static const int gl_usage[] = { GL_DYNAMIC_DRAW, GL_STATIC_DRAW, GL_STREAM_DRAW };
 	if (!buf->resource.gl_handle) {
 		glGenBuffers (1, &buf->resource.gl_handle);
@@ -98,6 +141,7 @@ buffer_build (SehleResource *res)
 		buf->resource.state &= ~SEHLE_BUFFER_PRIVATE_STORAGE;
 	}
 	sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_READY);
+#endif
 }
 
 void *
@@ -107,7 +151,6 @@ sehle_buffer_map (SehleBuffer *buf, unsigned int flags)
 	arikkei_return_val_if_fail (sehle_resource_get_sate (&buf->resource) != SEHLE_RESOURCE_STATE_INVALID, NULL);
 	arikkei_return_val_if_fail (!SEHLE_BUFFER_IS_MAPPED (buf), NULL);
 	arikkei_return_val_if_fail (!(flags & ~(SEHLE_BUFFER_READ | SEHLE_BUFFER_WRITE)), NULL);
-	SEHLE_CHECK_ERRORS (0);
 	buf->resource.state |= flags;
 	if (!buf->resource.engine->running) {
 		/* If engine is not running create backing store */
@@ -115,7 +158,16 @@ sehle_buffer_map (SehleBuffer *buf, unsigned int flags)
 		buf->resource.state |= SEHLE_BUFFER_PRIVATE_STORAGE;
 		return buf->values;
 	} else {
+#ifdef SEHLE_VULKAN
+		if (!buf->vk || (sehle_resource_get_sate (&buf->resource) == SEHLE_RESOURCE_STATE_MODIFIED)) {
+			/* Building buffer leaves it ready to map */
+			sehle_resource_build (&buf->resource);
+		}
+		buf->values = sehle_vk_buffer_map (buf->vk);
+		return buf->values;
+#else
 		static const int gl_flags[] = { 0, GL_READ_ONLY, GL_WRITE_ONLY, GL_READ_WRITE };
+		SEHLE_CHECK_ERRORS (0);
 		/* Ensure buffer is created and existing backing store flushed */
 		if (!buf->resource.gl_handle || (sehle_resource_get_sate (&buf->resource) == SEHLE_RESOURCE_STATE_MODIFIED)) {
 			/* Building buffer leaves it bound */
@@ -128,6 +180,7 @@ sehle_buffer_map (SehleBuffer *buf, unsigned int flags)
 		buf->values = glMapBuffer (buf->gl_type, gl_flags[flags >> 3]);
 		SEHLE_CHECK_ERRORS (0);
 		return buf->values;
+#endif
 	}
 }
 
@@ -137,8 +190,17 @@ sehle_buffer_unmap (SehleBuffer *buf)
 	arikkei_return_if_fail (sehle_resource_get_sate (&buf->resource) != SEHLE_RESOURCE_STATE_CREATED);
 	arikkei_return_if_fail (sehle_resource_get_sate (&buf->resource) != SEHLE_RESOURCE_STATE_INVALID);
 	arikkei_return_if_fail (SEHLE_BUFFER_IS_MAPPED (buf));
-	SEHLE_CHECK_ERRORS (0);
 	if (buf->resource.engine->running) {
+#ifdef SEHLE_VULKAN
+		if (!buf->vk || (sehle_resource_get_sate (&buf->resource) == SEHLE_RESOURCE_STATE_MODIFIED)) {
+			/* Building buffer flushes backing store */
+			sehle_resource_build (&buf->resource);
+		} else {
+			sehle_vk_buffer_unmap (buf->vk);
+		}
+		buf->values = NULL;
+#else
+		SEHLE_CHECK_ERRORS (0);
 		if (!buf->resource.gl_handle || (sehle_resource_get_sate (&buf->resource) == SEHLE_RESOURCE_STATE_MODIFIED)) {
 			/* Building buffer leaves it bound */
 			sehle_resource_build (&buf->resource);
@@ -149,6 +211,7 @@ sehle_buffer_unmap (SehleBuffer *buf)
 			SEHLE_CHECK_ERRORS (0);
 			buf->values = NULL;
 		}
+#endif
 	}
 	buf->resource.state &= ~SEHLE_BUFFER_READ_WRITE;
 }
@@ -157,6 +220,13 @@ void
 sehle_buffer_bind (SehleBuffer *buf)
 {
 	arikkei_return_if_fail (buf->resource.engine->running);
+#ifdef SEHLE_VULKAN
+	/* No global bind state in Vulkan; vertex/index buffers are bound at draw
+	 * time (Phase 4). Just ensure the buffer is built. */
+	if (!buf->vk || (sehle_resource_get_sate (&buf->resource) == SEHLE_RESOURCE_STATE_MODIFIED)) {
+		sehle_resource_build (&buf->resource);
+	}
+#else
 	SEHLE_CHECK_ERRORS (0);
 	if (!buf->resource.gl_handle || (sehle_resource_get_sate (&buf->resource) == SEHLE_RESOURCE_STATE_MODIFIED)) {
 		/* Building buffer leaves it bound */
@@ -165,6 +235,7 @@ sehle_buffer_bind (SehleBuffer *buf)
 		glBindBuffer (buf->gl_type, buf->resource.gl_handle);
 		SEHLE_CHECK_ERRORS (0);
 	}
+#endif
 }
 
 void

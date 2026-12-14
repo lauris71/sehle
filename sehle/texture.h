@@ -20,6 +20,10 @@ typedef struct _SehleTextureImage SehleTextureImage;
 
 #include <sehle/resource.h>
 
+#ifdef SEHLE_VULKAN
+typedef struct _SehleVkTexture SehleVkTexture;
+#endif
+
 /* Pixels are saved as private array */
 #define SEHLE_TEXTURE_PRIVATE_STORAGE 4
 /* Mapping modes */
@@ -27,6 +31,9 @@ typedef struct _SehleTextureImage SehleTextureImage;
 #define SEHLE_TEXTURE_WRITE 16
 #define SEHLE_TEXTURE_READ_WRITE (SEHLE_TEXTURE_READ | SEHLE_TEXTURE_WRITE)
 #define SEHLE_TEXTURE_IS_MAPPED(t) ((((SehleTexture *) (t))->resource.state & SEHLE_TEXTURE_READ_WRITE) != 0)
+/* Texture is (also) used as a render target attachment; the Vulkan backend must
+ * create the image with the matching COLOR/DEPTH_STENCIL usage bit. */
+#define SEHLE_TEXTURE_RENDER_TARGET 32
 
 /* Formats */
 #define SEHLE_TEXTURE_R 0
@@ -116,6 +123,10 @@ struct _SehleTexture {
 	unsigned int chtype : 3;
 	/* Color space */
 	unsigned int color_space : 1;
+#ifdef SEHLE_VULKAN
+	/* Vulkan image/sampler (NULL until built). */
+	SehleVkTexture *vk;
+#endif
 };
 
 struct _SehleTextureClass {

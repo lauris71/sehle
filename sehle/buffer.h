@@ -16,6 +16,10 @@ typedef struct _SehleBufferClass SehleBufferClass;
 
 #include <sehle/resource.h>
 
+#ifdef SEHLE_VULKAN
+typedef struct _SehleVkBuffer SehleVkBuffer;
+#endif
+
 /* OpenGL buffer object */
 
 /* Storage is allocated by buffer */
@@ -49,6 +53,10 @@ struct _SehleBuffer {
 	unsigned int n_elements;
 	/* Data is either private backing store or pointer to mapped buffer */
 	void *values;
+#ifdef SEHLE_VULKAN
+	/* Vulkan buffer object (NULL until built). */
+	SehleVkBuffer *vk;
+#endif
 };
 
 struct _SehleBufferClass {

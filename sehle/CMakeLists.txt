@@ -1,6 +1,23 @@
 SET(SMAA_SOURCES smaa-dict.c smaa-dict.h)
 set(GLEW_SOURCES ${PROJECT_SOURCE_DIR}/GL/glew.c)
 
+if(SEHLE_BACKEND_VULKAN)
+	set(VK_BACKEND_SOURCES
+		vk/vulkan-internal.c vk/vulkan-internal.h
+		vk/vulkan-render-pass.c vk/vulkan-render-pass.h
+		vk/vulkan-swapchain.c vk/vulkan-swapchain.h
+		vk/vulkan-buffer.c vk/vulkan-buffer.h
+		vk/vulkan-texture.c vk/vulkan-texture.h
+		vk/vulkan-render-target.c vk/vulkan-render-target.h
+		vk/vulkan-shader.c vk/vulkan-shader.h
+		vk/vulkan-pipeline.c vk/vulkan-pipeline.h
+		vk/vulkan-record.c vk/vulkan-record.h
+		vk/vulkan-post-process.c vk/vulkan-post-process.h
+	)
+else()
+	set(VK_BACKEND_SOURCES)
+endif()
+
 if(NOT HAS_NR)
 	set(NR_SOURCES ${PROJECT_SOURCE_DIR}/nr/pixblock.c)
 endif()
@@ -39,6 +56,52 @@ add_custom_command(
 )
 
 add_custom_target(shader_generation ALL DEPENDS ${SHADER_SOURCES})
+
+# Vulkan shader dictionary: the runtime shaderc compiler resolves the main
+# shader sources and their #include'd function libraries from an embedded
+# dictionary (same mechanism as the GL shaders).
+if(SEHLE_BACKEND_VULKAN)
+	file(GLOB VK_SHADER_INPUT_FILES
+		${CMAKE_CURRENT_SOURCE_DIR}/shaders-vk/*.txt
+		${CMAKE_CURRENT_SOURCE_DIR}/shaders-vk/*.glsl
+	)
+
+	set(VK_SHADER_CODE_C ${CMAKE_CURRENT_SOURCE_DIR}/shaders-vk/shaders-vk-code.c)
+	set(VK_SHADER_CODE_H ${CMAKE_CURRENT_SOURCE_DIR}/shaders-vk/shaders-vk-code.h)
+	set(VK_SHADER_DICT_C ${CMAKE_CURRENT_SOURCE_DIR}/shaders-vk/shaders-vk-dict.c)
+	set(VK_SHADER_DICT_H ${CMAKE_CURRENT_SOURCE_DIR}/shaders-vk/shaders-vk-dict.h)
+
+	set(VK_SHADER_SOURCES
+		${VK_SHADER_CODE_C}
+		${VK_SHADER_CODE_H}
+		${VK_SHADER_DICT_C}
+		${VK_SHADER_DICT_H}
+	)
+
+	foreach(VK_SHADER_FILE ${VK_SHADER_INPUT_FILES})
+		get_filename_component(VK_SHADER_NAME ${VK_SHADER_FILE} NAME)
+		list(APPEND VK_SHADER_NAMES ${VK_SHADER_NAME})
+	endforeach()
+
+	add_custom_command(
+		OUTPUT ${VK_SHADER_SOURCES}
+		COMMAND rc666 -data shaders-vk-code -dictionary shaders-vk-dict
+			-dictlookupmethod sehle_get_vk_map -dictfreemethod sehle_free_vk_map
+			-dir ${CMAKE_CURRENT_SOURCE_DIR}/shaders-vk
+			${VK_SHADER_NAMES}
+		DEPENDS rc666 ${VK_SHADER_INPUT_FILES}
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/shaders-vk
+		COMMENT "Compiling inline Vulkan shaders with rc666"
+	)
+
+	add_custom_target(vk_shader_generation ALL DEPENDS ${VK_SHADER_SOURCES})
+
+	set(VK_BACKEND_SOURCES
+		${VK_BACKEND_SOURCES}
+		${VK_SHADER_CODE_C}
+		${VK_SHADER_DICT_C}
+	)
+endif()
 
 ADD_LIBRARY(sehle STATIC
 	sehle.h
@@ -90,6 +153,7 @@ ADD_LIBRARY(sehle STATIC
 	ui-renderer.c ui-renderer.h
 	vertex-array.c vertex-array.h
 	vertex-buffer.c vertex-buffer.h
+	${VK_BACKEND_SOURCES}
 	${GLEW_SOURCES}
     ${SMAA_SOURCES}
 	${SHADER_SOURCES}
@@ -108,3 +172,21 @@ target_include_directories(sehle PUBLIC
 )
 
 add_dependencies(sehle shader_generation)
+
+if(SEHLE_BACKEND_VULKAN)
+	target_compile_definitions(sehle PUBLIC SEHLE_VULKAN)
+	if(SEHLE_VK_VALIDATION)
+		target_compile_definitions(sehle PUBLIC SEHLE_VK_VALIDATION)
+	endif()
+	find_library(SHADERC_LIBRARY NAMES shaderc_combined PATHS /usr/local/lib /opt/homebrew/lib)
+	if(NOT SHADERC_LIBRARY)
+		message(FATAL_ERROR "SEHLE_BACKEND_VULKAN requires libshaderc (shaderc_combined)")
+	endif()
+	find_package(Threads REQUIRED)
+	target_link_libraries(sehle PUBLIC Vulkan::Vulkan ${SHADERC_LIBRARY} Threads::Threads c++)
+	target_include_directories(sehle PRIVATE
+		${CMAKE_CURRENT_SOURCE_DIR}/shaders-vk
+		${CMAKE_CURRENT_SOURCE_DIR}/vk
+	)
+	add_dependencies(sehle vk_shader_generation)
+endif()

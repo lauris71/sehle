@@ -21,6 +21,35 @@ static const unsigned int debug = 0;
 
 #include <sehle/texture-2d.h>
 
+#ifdef SEHLE_VULKAN
+#include <sehle/vk/vulkan-internal.h>
+#include <sehle/vk/vulkan-texture.h>
+
+static void texture_2d_build_vk (SehleTexture2D *tex2d);
+
+static void
+texture_2d_vk_invalidate (SehleTexture2D *tex2d)
+{
+	if (tex2d->texture.vk) {
+		sehle_vk_texture_delete (tex2d->texture.vk);
+		tex2d->texture.vk = NULL;
+	}
+}
+
+static unsigned int
+texture_2d_source_channels (unsigned int format)
+{
+	return (format <= SEHLE_TEXTURE_RGBA) ? format + 1 : 4;
+}
+
+static unsigned int
+texture_2d_source_elem_size (unsigned int chtype)
+{
+	static const unsigned int sizes[] = { 1, 1, 2, 2, 4, 2, 3, 4 };
+	return sizes[chtype];
+}
+#endif
+
 static void texture_2d_class_init (SehleTexture2DClass *klass);
 static void texture_2d_init (SehleTexture2DClass *klass, SehleTexture2D *tex2d);
 static void texture_2d_finalize (SehleTexture2DClass *klass, SehleTexture2D *tex2d);
@@ -69,6 +98,9 @@ static void
 texture_2d_build (SehleResource *res)
 {
 	SehleTexture2D *tex2d = (SehleTexture2D *) res;
+#ifdef SEHLE_VULKAN
+	texture_2d_build_vk (tex2d);
+#else
 	if (!res->gl_handle) {
 		SEHLE_CHECK_ERRORS (0);
 		glGenTextures (1, &res->gl_handle);
@@ -115,7 +147,84 @@ texture_2d_build (SehleResource *res)
 	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filters[tex2d->mag_filter]);
 	SEHLE_CHECK_ERRORS (0);
 	sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_READY);
+#endif
 }
+
+#ifdef SEHLE_VULKAN
+static void
+texture_2d_build_vk (SehleTexture2D *tex2d)
+{
+	SehleResource *res = &tex2d->texture.resource;
+	SehleTexture *tex = &tex2d->texture;
+	SehleVkEngine *vk = res->engine->vk;
+
+	VkFormat format;
+	if (!sehle_vk_texture_format (tex->format, tex->chtype, tex->color_space, &format)) {
+		fprintf (stderr, "texture_2d_build_vk: unsupported format/chtype/colorspace combination (%u/%u/%u)\n",
+			tex->format, tex->chtype, tex->color_space);
+		sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_INVALID);
+		return;
+	}
+
+	unsigned int depth = (tex->format == SEHLE_TEXTURE_DEPTH) || (tex->format == SEHLE_TEXTURE_DEPTH_STENCIL);
+
+	/* Depth images are attachment-only in the current scope (no pixel upload,
+	 * sampled only if the format supports it — MoltenVK does not sample float
+	 * depth formats). Color images need sampling + transfer. */
+	VkFormatFeatureFlags needed;
+	VkImageUsageFlags usage;
+	if (depth) {
+		needed = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT;
+		usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+		if (sehle_vk_engine_format_supported (vk, format, VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) {
+			usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+		}
+	} else {
+		needed = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
+			| VK_FORMAT_FEATURE_TRANSFER_SRC_BIT
+			| VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+		usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+	}
+	if (!sehle_vk_engine_format_supported (vk, format, needed)) {
+		fprintf (stderr, "texture_2d_build_vk: VkFormat %d not supported (format=%u chtype=%u)\n", (int) format, tex->format, tex->chtype);
+		sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_INVALID);
+		return;
+	}
+
+	if (!tex2d->n_mipmaps) {
+		tex2d->n_mipmaps = (tex2d->min_filter == SEHLE_TEXTURE_FILTER_MIPMAP)
+			? sehle_texture_get_mipmap_levels (tex2d->width, tex2d->height) : 1;
+	}
+
+	unsigned int render_target = (res->state & SEHLE_TEXTURE_RENDER_TARGET) != 0;
+	if (render_target && !depth) {
+		usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+	}
+
+	if (!tex2d->texture.vk) {
+		tex2d->texture.vk = sehle_vk_texture_new_2d (vk, tex2d->width, tex2d->height, tex2d->n_mipmaps, format, usage, depth);
+		if (!tex2d->texture.vk) {
+			sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_INVALID);
+			return;
+		}
+	}
+
+	sehle_vk_texture_set_sampler (tex2d->texture.vk, tex2d->min_filter, tex2d->mag_filter, tex2d->clamp);
+
+	if (tex2d->pixels) {
+		const unsigned char *data = tex2d->pixels;
+		unsigned int w = tex2d->width;
+		unsigned int h = tex2d->height;
+		unsigned int rs = tex2d->rowstride;
+		unsigned int src_channels = texture_2d_source_channels (tex->format);
+		unsigned int elem_size = texture_2d_source_elem_size (tex->chtype);
+		sehle_vk_texture_upload (tex2d->texture.vk, src_channels, elem_size, tex->chtype,
+			&data, &w, &h, &rs, 1, tex2d->gen_mipmaps);
+	}
+
+	sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_READY);
+}
+#endif
 
 static void
 texture_2d_bind (SehleTexture *tex, unsigned int channel)
@@ -125,9 +234,14 @@ texture_2d_bind (SehleTexture *tex, unsigned int channel)
 		sehle_resource_build (&tex->resource);
 	}
 	if (sehle_resource_is_invalid (&tex->resource)) return;
+#ifdef SEHLE_VULKAN
+	/* Vulkan: descriptor-set binding is done by the material system (Phase 4);
+	 * ensure the image is built and nothing else. */
+#else
 	glActiveTexture (GL_TEXTURE0 + channel);
 	glBindTexture (GL_TEXTURE_2D, tex->resource.gl_handle);
 	SEHLE_CHECK_ERRORS (0);
+#endif
 #ifdef SEHLE_PERFORMANCE_MONITOR
 	tex->resource.engine->counter.texture_binds += 1;
 #endif
@@ -144,8 +258,13 @@ sehle_texture_2d_bind_shadow (SehleTexture2D *tex2d, unsigned int channel)
 	arikkei_return_if_fail (tex2d->texture.resource.engine->running);
 	sehle_texture_bind (tex, channel);
 	if (sehle_resource_is_invalid (&tex->resource)) return;
+#ifndef SEHLE_VULKAN
 	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
 	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+#else
+	/* Vulkan: shadow sampling uses a compare-mode sampler (Phase 6). */
+	(void) channel;
+#endif
 }
 
 void
@@ -167,6 +286,9 @@ sehle_texture_2d_set_size (SehleTexture2D *tex2d, unsigned int width, unsigned i
 			glDeleteTextures (1, &tex2d->texture.resource.gl_handle);
 			tex2d->texture.resource.gl_handle = 0;
 		}
+#ifdef SEHLE_VULKAN
+		texture_2d_vk_invalidate (tex2d);
+#endif
 		sehle_resource_set_sate (&tex2d->texture.resource, SEHLE_RESOURCE_STATE_MODIFIED);
 	}
 }
@@ -190,6 +312,9 @@ sehle_texture_2d_set_format (SehleTexture2D *tex2d, unsigned int format, unsigne
 			glDeleteTextures (1, &tex2d->texture.resource.gl_handle);
 			tex2d->texture.resource.gl_handle = 0;
 		}
+#ifdef SEHLE_VULKAN
+		texture_2d_vk_invalidate (tex2d);
+#endif
 		sehle_resource_set_sate (&tex2d->texture.resource, SEHLE_RESOURCE_STATE_MODIFIED);
 	}
 }
@@ -212,6 +337,9 @@ sehle_texture_2d_set_filter (SehleTexture2D *tex2d, unsigned int min_filter, uns
 				glDeleteTextures (1, &tex2d->texture.resource.gl_handle);
 				tex2d->texture.resource.gl_handle = 0;
 			}
+#ifdef SEHLE_VULKAN
+			texture_2d_vk_invalidate (tex2d);
+#endif
 		}
 		tex2d->min_filter = min_filter;
 		tex2d->mag_filter = mag_filter;
@@ -232,6 +360,9 @@ sehle_texture_2d_set_mipmaps (SehleTexture2D *tex2d, unsigned int n_levels, unsi
 			glDeleteTextures (1, &tex2d->texture.resource.gl_handle);
 			tex2d->texture.resource.gl_handle = 0;
 		}
+#ifdef SEHLE_VULKAN
+		texture_2d_vk_invalidate (tex2d);
+#endif
 		sehle_resource_set_sate (&tex2d->texture.resource, SEHLE_RESOURCE_STATE_MODIFIED);
 	}
 }
@@ -272,6 +403,11 @@ sehle_texture_2d_map (SehleTexture2D *tex2d, NRPixBlock *pxb, unsigned int mappi
 	arikkei_return_val_if_fail (!SEHLE_TEXTURE_IS_MAPPED(tex2d), 0);
 	arikkei_return_val_if_fail (tex2d->texture.resource.engine->running, 0);
 	if (mapping_mode & SEHLE_TEXTURE_READ) {
+#ifdef SEHLE_VULKAN
+		/* Vulkan readback (image -> staging buffer) is not implemented yet. */
+		fprintf (stderr, "sehle_texture_2d_map: READ mapping is not supported in the Vulkan backend\n");
+		return 0;
+#else
 		if (sehle_resource_is_modified (&tex2d->texture.resource)) sehle_resource_build (&tex2d->texture.resource);
 		arikkei_return_val_if_fail (sehle_resource_is_ready (&tex2d->texture.resource), 0);
 		if (debug) fprintf (stderr, "Texture::map: Mapping READ %s...", tex2d->texture.resource.id);
@@ -284,6 +420,7 @@ sehle_texture_2d_map (SehleTexture2D *tex2d, NRPixBlock *pxb, unsigned int mappi
 		nr_pixblock_setup_extern (pxb, nrmode, 0, 0, tex2d->width, tex2d->height, tex2d->pixels, tex2d->rowstride, 0, 0);
 		if (debug) fprintf (stderr, " finished\n");
 		return 1;
+#endif
 	} else if (mapping_mode & SEHLE_TEXTURE_WRITE) {
 		tex2d->texture.resource.state |= mapping_mode;
 		texture_2d_ensure_backing_store (tex2d);
@@ -303,10 +440,12 @@ sehle_texture_2d_unmap (SehleTexture2D *tex2d)
 	arikkei_return_val_if_fail (SEHLE_TEXTURE_IS_MAPPED (tex2d), 0);
 	if (tex2d->texture.resource.state & SEHLE_TEXTURE_WRITE) {
 		sehle_resource_build (&tex2d->texture.resource);
+#ifndef SEHLE_VULKAN
 		if (tex2d->gen_mipmaps) {
 			glGenerateMipmap (GL_TEXTURE_2D);
 			SEHLE_CHECK_ERRORS (0);
 		}
+#endif
 	}
 	tex2d->texture.resource.state &= ~SEHLE_TEXTURE_READ_WRITE;
 	return 1;
@@ -327,25 +466,36 @@ sehle_texture_2d_set_pixels_from_pixblock (SehleTexture2D *tex2d, const NRPixBlo
 	sehle_texture_2d_set_format (tex2d, new_format, new_channel_type, new_color_space);
 	if (sehle_resource_is_modified (&tex2d->texture.resource)) {
 		sehle_resource_build (&tex2d->texture.resource);
-		arikkei_return_if_fail (sehle_resource_is_ready (&tex2d->texture.resource));
-	} else {
-		arikkei_return_if_fail (sehle_resource_is_ready (&tex2d->texture.resource));
-		glBindTexture (GL_TEXTURE_2D, tex2d->texture.resource.gl_handle);
-		SEHLE_CHECK_ERRORS (0);
 	}
+	if (sehle_resource_is_invalid (&tex2d->texture.resource)) return;
 	NRPixBlock cpx;
 	nr_pixblock_clone_packed (&cpx, pxb);
+#ifdef SEHLE_VULKAN
+	{
+		const unsigned char *data = cpx.px;
+		unsigned int w = tex2d->width;
+		unsigned int h = tex2d->height;
+		unsigned int rs = cpx.rs;
+		unsigned int src_channels = cpx.n_channels;
+		unsigned int elem_size = texture_2d_source_elem_size (tex2d->texture.chtype);
+		sehle_vk_texture_upload (tex2d->texture.vk, src_channels, elem_size, tex2d->texture.chtype,
+			&data, &w, &h, &rs, 1, tex2d->gen_mipmaps);
+	}
+#else
 	unsigned int format = sehle_texture_get_gl_source_format_from_pixblock (&cpx);
 	unsigned int type = sehle_texture_get_gl_source_type_from_pixblock (&cpx);
 	glPixelStoref (GL_UNPACK_ALIGNMENT, 4);
 	SEHLE_CHECK_ERRORS (0);
 	glTexSubImage2D (GL_TEXTURE_2D, 0, 0, 0, tex2d->width, tex2d->height, format, type, cpx.px);
 	SEHLE_CHECK_ERRORS (0);
+#endif
 	nr_pixblock_release (&cpx);
+#ifndef SEHLE_VULKAN
 	if (tex2d->gen_mipmaps) {
 		glGenerateMipmap (GL_TEXTURE_2D);
 		SEHLE_CHECK_ERRORS (0);
 	}
+#endif
 }
 
 //static int
@@ -377,8 +527,34 @@ sehle_texture_2d_set_pixels_from_image (SehleTexture2D *tex2d, const SehleTextur
 	}
 	sehle_resource_set_sate (&tex2d->texture.resource, SEHLE_RESOURCE_STATE_MODIFIED);
 	sehle_resource_build (&tex2d->texture.resource);
+	if (sehle_resource_is_invalid (&tex2d->texture.resource)) return;
 	unsigned int mwidth = img->width;
 	unsigned int mheight = img->height;
+#ifdef SEHLE_VULKAN
+	if (img->compressed) {
+		/* MoltenVK has no BC texture support; nothing we can do. */
+		fprintf (stderr, "sehle_texture_2d_set_pixels_from_image: compressed textures are not supported by the Vulkan backend\n");
+		sehle_resource_set_sate (&tex2d->texture.resource, SEHLE_RESOURCE_STATE_INVALID);
+		return;
+	}
+	{
+		const unsigned char *data[16];
+		unsigned int widths[16], heights[16], strides[16];
+		unsigned int mw = img->width, mh = img->height;
+		for (unsigned int i = 0; i < n_mipmap_images && i < 16; i++) {
+			data[i] = img->images[i];
+			widths[i] = mw;
+			heights[i] = mh;
+			strides[i] = 0; /* tightly packed */
+			if (mw > 1) mw /= 2;
+			if (mh > 1) mh /= 2;
+		}
+		unsigned int src_channels = texture_2d_source_channels (tex2d->texture.format);
+		unsigned int elem_size = texture_2d_source_elem_size (tex2d->texture.chtype);
+		sehle_vk_texture_upload (tex2d->texture.vk, src_channels, elem_size, tex2d->texture.chtype,
+			data, widths, heights, strides, n_mipmap_images, tex2d->gen_mipmaps);
+	}
+#else
 	for (unsigned int i = 0; i < n_mipmap_images; i++) {
 		if (img->compressed) {
 			int internalformat = 0;
@@ -413,10 +589,13 @@ sehle_texture_2d_set_pixels_from_image (SehleTexture2D *tex2d, const SehleTextur
 		if (mwidth > 1) mwidth /= 2;
 		if (mheight > 1) mheight /= 2;
 	}
+#endif
+#ifndef SEHLE_VULKAN
 	if (tex2d->gen_mipmaps) {
 		glGenerateMipmap (GL_TEXTURE_2D);
 		SEHLE_CHECK_ERRORS (0);
 	}
+#endif
 }
 
 SehleTexture2D *

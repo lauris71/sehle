@@ -62,8 +62,10 @@ sehle_program_terrain_get_reference (SehleEngine *engine, unsigned int flags)
 	if (!sehle_resource_is_initialized (&prog->resource)) {
 		sehle_program_add_shader (prog, terrain_get_shader (engine, SEHLE_SHADER_VERTEX, flags));
 		sehle_program_add_shader (prog, terrain_get_shader (engine, SEHLE_SHADER_FRAGMENT, flags));
+#ifndef SEHLE_VULKAN
 		SehleShader *shader = sehle_shader_fetch_from_file (engine, "encodeGBuffer.txt", SEHLE_SHADER_FRAGMENT);
 		sehle_program_add_shader (prog, shader);
+#endif
 		sehle_program_set_uniform_names (prog, 0, SEHLE_NUM_UNIFORMS, (const unsigned char **) sehle_uniforms);
 		sehle_program_set_uniform_names (prog, SEHLE_NUM_UNIFORMS, SEHLE_PROGRAM_TERRAIN_NUM_UNIFORMS - SEHLE_NUM_UNIFORMS, (const unsigned char **) uniforms);
 	}

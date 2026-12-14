@@ -196,10 +196,10 @@ extern "C" {
 SehleEngine *sehle_engine_new (void);
 void sehle_engine_delete (SehleEngine *engine);
 
-#ifndef SEHLE_SILENCE_ERRORS
-#define SEHLE_CHECK_ERRORS(s) sehle_check_error (s, __FILE__, __LINE__)
-#else
+#if defined(SEHLE_VULKAN) || defined(SEHLE_SILENCE_ERRORS)
 #define SEHLE_CHECK_ERRORS(s)
+#else
+#define SEHLE_CHECK_ERRORS(s) sehle_check_error (s, __FILE__, __LINE__)
 #endif
 
 void sehle_check_error (unsigned int silent, const char *file, unsigned int line);

@@ -22,6 +22,12 @@ typedef struct _SehlePerformanceCounter SehlePerformanceCounter;
 #include <sehle/sehle.h>
 #include <sehle/render-state.h>
 
+#ifdef SEHLE_VULKAN
+/* Opaque Vulkan backend; full definition is internal-only (sehle/vk). */
+typedef struct _SehleVkEngine SehleVkEngine;
+#include <vulkan/vulkan.h>
+#endif
+
 #define SEHLE_GEOMETRY_TEXTURE_RECT 0
 #define SEHLE_GEOMETRY_UNIT_CUBE_OUTSIDE 1
 #define SEHLE_GEOMETRY_UNIT_CUBE_INSIDE 2
@@ -61,6 +67,11 @@ struct _SehleEngine {
 
 	// Whether OpenGL context is available
 	unsigned int running;
+
+#ifdef SEHLE_VULKAN
+	/* Vulkan backend (opaque; NULL if unavailable). */
+	SehleVkEngine *vk;
+#endif
 
 	/* Current render state */
 	SehleRenderState render_state;
@@ -120,6 +131,29 @@ void sehle_engine_add_resource (SehleEngine *engine, SehleResource *res, unsigne
 void sehle_engine_remove_resource (SehleEngine *engine, SehleResource *res);
 
 SehleResource *sehle_engine_lookup_resource (SehleEngine *engine, unsigned int type, const unsigned char *id);
+
+#ifdef SEHLE_VULKAN
+/*
+ * Vulkan-specific surface/swapchain methods.
+ *
+ * These are the only points where the Vulkan API leaks into the public
+ * header, and only when the SEHLE_VULKAN backend is compiled in. The engine
+ * cannot create the surface itself (that would require a window-system
+ * dependency); the caller obtains a VkSurfaceKHR from SDL and hands it over.
+ */
+/* The VkInstance (for the caller to create a window surface with SDL). */
+VkInstance sehle_engine_get_vk_instance (SehleEngine *engine);
+/* Attach a surface and create the swap chain + present render pass. */
+unsigned int sehle_engine_setup_surface (SehleEngine *engine, VkSurfaceKHR surface);
+/* Recreate the swap chain in response to a window resize. */
+void sehle_engine_update_surface (SehleEngine *engine, VkSurfaceKHR surface);
+/* Drain the device queue (blocks until all submitted work completes). */
+void sehle_engine_wait_idle (SehleEngine *engine);
+/* Present the offscreen color texture of `tgt` into the swap chain via the
+ * engine-owned post-process program. Returns 1 on success, 0 on failure or
+ * out-of-date swap chain (caller should recreate the surface). */
+unsigned int sehle_engine_present_render_target (SehleEngine *engine, SehleRenderTarget *tgt);
+#endif
 
 #ifdef SEHLE_PERFORMANCE_MONITOR
 void sehle_engine_clear_counter (SehleEngine *engine);

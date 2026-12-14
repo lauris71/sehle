@@ -20,6 +20,11 @@ static const int debug = 0;
 
 #include <sehle/render-target.h>
 
+#ifdef SEHLE_VULKAN
+#include <sehle/vk/vulkan-internal.h>
+#include <sehle/vk/vulkan-render-target.h>
+#endif
+
 static void render_target_class_init (SehleRenderTargetClass *klass);
 
 /* ArikkeiObject implementation */
@@ -52,10 +57,17 @@ render_target_shutdown (AZObject *obj)
 {
 	SehleRenderTarget *tgt = SEHLE_RENDER_TARGET(obj);
 	tgt->resource.engine = NULL;
+#ifdef SEHLE_VULKAN
+	if (tgt->vk) {
+		sehle_vk_render_target_delete (tgt->vk);
+		tgt->vk = NULL;
+	}
+#else
 	if (tgt->resource.gl_handle) {
 		glDeleteFramebuffers (1, &tgt->resource.gl_handle);
 		tgt->resource.gl_handle = 0;
 	}
+#endif
 	((AZObjectClass *) parent_class)->shutdown (obj);
 }
 
@@ -74,6 +86,9 @@ void
 sehle_render_target_attach_color_texture (SehleRenderTarget *tgt, SehleTexture2D *tex2d, unsigned int attachment)
 {
 	sehle_texture_2d_set_size (tex2d, tgt->width, tgt->height);
+#ifdef SEHLE_VULKAN
+	tex2d->texture.resource.state |= SEHLE_TEXTURE_RENDER_TARGET;
+#endif
 	unsigned int gl_handle = sehle_resource_get_handle (&tex2d->texture.resource);
 	glFramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + attachment, GL_TEXTURE_2D, tex2d->texture.resource.gl_handle, 0);
 	SEHLE_CHECK_ERRORS (0);
@@ -83,6 +98,9 @@ void
 sehle_render_target_attach_depth_texture (SehleRenderTarget *tgt, SehleTexture2D *tex2d)
 {
 	sehle_texture_2d_set_size (tex2d, tgt->width, tgt->height);
+#ifdef SEHLE_VULKAN
+	tex2d->texture.resource.state |= SEHLE_TEXTURE_RENDER_TARGET;
+#endif
 	unsigned int gl_handle = sehle_resource_get_handle (&tex2d->texture.resource);
 	glFramebufferTexture2D (GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, tex2d->texture.resource.gl_handle, 0);
 	SEHLE_CHECK_ERRORS (0);

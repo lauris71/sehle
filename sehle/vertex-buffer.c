@@ -97,6 +97,7 @@ sehle_vertex_buffer_bind_attributes (SehleVertexBuffer *vbuf, unsigned int loc, 
 	arikkei_return_if_fail (vbuf != NULL);
 	arikkei_return_if_fail (SEHLE_IS_VERTEX_BUFFER (vbuf));
 	arikkei_return_if_fail (!SEHLE_BUFFER_IS_MAPPED (&vbuf->buffer));
+#ifndef SEHLE_VULKAN
 	SEHLE_CHECK_ERRORS (0);
 	sehle_buffer_bind (&vbuf->buffer);
 	SEHLE_CHECK_ERRORS (0);
@@ -104,6 +105,11 @@ sehle_vertex_buffer_bind_attributes (SehleVertexBuffer *vbuf, unsigned int loc, 
 	SEHLE_CHECK_ERRORS (0);
 	glEnableVertexAttribArray (loc);
 	SEHLE_CHECK_ERRORS (0);
+#else
+	/* Vulkan: vertex-input bindings are baked into the pipeline (Phase 3/4);
+	 * there is no per-attribute enable/bind call. */
+	(void) loc; (void) size; (void) attr;
+#endif
 }
 
 void

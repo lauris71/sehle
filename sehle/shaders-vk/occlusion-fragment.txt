@@ -1,0 +1,40 @@
+#ifndef MAX_INSTANCES
+#define MAX_INSTANCES 1
+#endif
+
+layout(set=0, binding=0, std140) uniform SehleParams {
+	// GBuffer parameters
+	vec4 viewportinv;
+	mat4 map_rprojection;
+	float radius;
+	float inner_radius;
+	float strength;
+};
+
+layout(set=0, binding=1) uniform sampler2D depthSampler;
+
+layout(location=0) in vec3 center_eye;
+
+layout(location=0) out vec4 albedo_fragment;
+
+#include "decodeGBuffer.txt"
+
+vec4 get_vertex_eye () {
+	// Normalized screen / texture lookup coordinates
+	vec2 tlc = gl_FragCoord.xy * viewportinv.xy + viewportinv.zw;
+	float Zw =  texture(depthSampler, tlc).x;
+	// Denormalized eye coordinates
+	vec4 vertexEyeDN = map_rprojection * vec4(tlc, Zw, 1.0);
+	return vertexEyeDN / vertexEyeDN.w;
+}
+
+void main()
+{
+	vec4 vertex_eye = get_vertex_eye ();
+	vec3 vertex_rel = vertex_eye.xyz - center_eye;
+	float dist = length(vertex_rel);
+	if (dist >= radius) discard;
+	dist = dist / radius;
+	float term = clamp ((dist - inner_radius) / (1.0 - inner_radius), 0.0, 1.0);
+	albedo_fragment = vec4(0.0, 0.0, 0.0, 1.0 - strength * (1.0 - term));
+}

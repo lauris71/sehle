@@ -27,6 +27,11 @@ static const int debug = 0;
 
 #include "program.h"
 
+#ifdef SEHLE_VULKAN
+#include <sehle/vk/vulkan-internal.h>
+#include <sehle/vk/vulkan-shader.h>
+#endif
+
 const char *sehle_attribute_names[] = {
 	"vertex", "normal", "texcoord", "texcoord1", "color", "properties", "bones", "weights"
 };
@@ -46,6 +51,10 @@ static void program_finalize (SehleProgramClass *klass, SehleProgram *prog);
 
 static void program_shutdown (AZObject *obj);
 static void program_build (SehleResource *res);
+
+#ifdef SEHLE_VULKAN
+static void program_build_vk (SehleProgram *prog);
+#endif
 
 static void detach_all (SehleProgram *prog);
 static void link (SehleProgram *prog);
@@ -104,9 +113,51 @@ static void
 program_build (SehleResource *res)
 {
 	SehleProgram *prog = (SehleProgram *) res;
+#ifdef SEHLE_VULKAN
+	program_build_vk (prog);
+#else
 	if (prog->resource.gl_handle) detach_all (prog);
 	link (prog);
+#endif
 }
+
+#ifdef SEHLE_VULKAN
+static void
+program_build_vk (SehleProgram *prog)
+{
+	SehleResource *res = &prog->resource;
+	unsigned int n_vertex = 0;
+	unsigned int n_fragment = 0;
+
+	for (unsigned int i = 0; i < prog->shaders.size; i++) {
+		SehleShader *shader = (SehleShader *) prog->shaders.objects[i];
+		if (sehle_resource_is_modified (&shader->resource)) {
+			sehle_resource_build (&shader->resource);
+		}
+		if (sehle_resource_is_invalid (&shader->resource) || !shader->vk) {
+			fprintf (stderr, "SehleVulkan: program %s has an invalid shader\n", prog->resource.id);
+			sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_INVALID);
+			return;
+		}
+		if (shader->shader_type == SEHLE_SHADER_VERTEX) n_vertex += 1;
+		else if (shader->shader_type == SEHLE_SHADER_FRAGMENT) n_fragment += 1;
+		else {
+			fprintf (stderr, "SehleVulkan: program %s has unsupported shader type %u\n", prog->resource.id, shader->shader_type);
+			sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_INVALID);
+			return;
+		}
+	}
+
+	if ((n_vertex != 1) || (n_fragment != 1)) {
+		fprintf (stderr, "SehleVulkan: program %s needs exactly 1 vertex + 1 fragment shader (got %u/%u)\n",
+			prog->resource.id, n_vertex, n_fragment);
+		sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_INVALID);
+		return;
+	}
+
+	sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_READY);
+}
+#endif
 
 static void
 link (SehleProgram *prog)
@@ -212,85 +263,218 @@ sehle_program_get_uniform_location (SehleProgram *prog, unsigned int uniform)
 	return prog->uniforms[uniform].location;
 }
 
+#ifdef SEHLE_VULKAN
+#include <sehle/vk/vulkan-internal.h>
+#include <sehle/vk/vulkan-shader.h>
+#include <sehle/vk/vulkan-pipeline.h>
+
+/*
+ * Vulkan uniform write: resolves the uniform name to (kind, offset) and writes
+ * into the per-frame UBO (PER_FRAME) or the engine's push-constant staging
+ * buffer (PUSH). Samplers are bound via descriptor sets, not here.
+ */
+static void
+program_set_uniform_float_data_vk (SehleProgram *prog, unsigned int uniform, unsigned int n_values, const float *values)
+{
+	SehleEngine *engine = prog->resource.engine;
+	if (!engine || !engine->vk || !engine->vk->per_frame_mapped) return;
+	if (uniform >= prog->n_uniforms) return;
+	const char *name = (const char *) prog->uniforms[uniform].name;
+	if (!name) return;
+	unsigned int kind, offset;
+	if (!sehle_vk_uniform_resolve (name, &kind, &offset)) return;
+	SehleVkEngine *vk = engine->vk;
+	unsigned int base_kind = kind & 3;
+	if (base_kind == SEHLE_VK_UNIFORM_PER_FRAME) {
+		memcpy ((float *) vk->per_frame_mapped + offset, values, n_values * sizeof (float));
+	} else if (base_kind == SEHLE_VK_UNIFORM_PUSH) {
+		memcpy (vk->push_constants + offset, values, n_values * sizeof (float));
+		unsigned int end = offset + n_values * sizeof (float);
+		if (end > vk->push_size) vk->push_size = end;
+	}
+}
+
+/*
+ * Convert a GL clip-space mat4 (column-major, 16 floats) into a Vulkan clip
+ * matrix: C = diag(1, -1, 0.5, 0.5 offset). This is the Y-flip (GL bottom-up
+ * NDC -> Vulkan top-down NDC) plus the Z remap ([-1,1] -> [0,1]). Per-column:
+ *   out[4j+0] =  in[4j+0]
+ *   out[4j+1] = -in[4j+1]
+ *   out[4j+2] =  0.5*in[4j+2] + 0.5*in[4j+3]
+ *   out[4j+3] =  in[4j+3]
+ */
+static void
+clip_correct_mat4 (float out[16], const float in[16])
+{
+	for (int j = 0; j < 4; j++) {
+		out[4*j + 0] =  in[4*j + 0];
+		out[4*j + 1] = -in[4*j + 1];
+		out[4*j + 2] =  0.5f * in[4*j + 2] + 0.5f * in[4*j + 3];
+		out[4*j + 3] =  in[4*j + 3];
+	}
+}
+
+/* Matrix4 write: applies clip correction for clip-space projection uniforms. */
+static void
+program_set_uniform_matrix4_vk (SehleProgram *prog, unsigned int uniform, unsigned int n_values, const float *values)
+{
+	SehleEngine *engine = prog->resource.engine;
+	if (!engine || !engine->vk || !engine->vk->per_frame_mapped) return;
+	if (uniform >= prog->n_uniforms) return;
+	const char *name = (const char *) prog->uniforms[uniform].name;
+	if (!name) return;
+	unsigned int kind, offset;
+	if (!sehle_vk_uniform_resolve (name, &kind, &offset)) return;
+	SehleVkEngine *vk = engine->vk;
+	unsigned int base_kind = kind & 3;
+
+	if (base_kind == SEHLE_VK_UNIFORM_PER_FRAME && (kind & SEHLE_VK_UNIFORM_CLIP_CORRECT)) {
+		float corrected[16];
+		float *dst = (float *) vk->per_frame_mapped + offset;
+		for (unsigned int m = 0; m < n_values; m++) {
+			clip_correct_mat4 (corrected, values + 16 * m);
+			memcpy (dst + 16 * m, corrected, 16 * sizeof (float));
+		}
+	} else {
+		program_set_uniform_float_data_vk (prog, uniform, 16 * n_values, values);
+	}
+}
+#endif
+
 unsigned int
 sehle_program_setUniform1i (SehleProgram *prog, unsigned int uniform, int value)
 {
+#ifdef SEHLE_VULKAN
+	/* Sampler channels are bound via descriptor sets; no-op here. */
+	(void) value;
+	return 1;
+#else
 	int loc = sehle_program_get_uniform_location (prog, uniform);
 	if (loc >= 0) glUniform1i (loc, value);
 	return loc >= 0;
+#endif
 }
 
 unsigned int
 sehle_program_setUniform1iv (SehleProgram *prog, unsigned int uniform, unsigned int nvalues, const int values[])
 {
+#ifdef SEHLE_VULKAN
+	(void) nvalues; (void) values;
+	return 1;
+#else
 	int loc = sehle_program_get_uniform_location (prog, uniform);
 	if (loc >= 0) glUniform1iv (loc, nvalues, values);
 	return loc >= 0;
+#endif
 }
 
 unsigned int
 sehle_program_setUniform1f (SehleProgram *prog, unsigned int uniform, float value)
 {
+#ifdef SEHLE_VULKAN
+	program_set_uniform_float_data_vk (prog, uniform, 1, &value);
+	return 1;
+#else
 	int loc = sehle_program_get_uniform_location (prog, uniform);
 	if (loc >= 0) glUniform1f (loc, value);
 	return loc >= 0;
+#endif
 }
 
 unsigned int
 sehle_program_setUniform1fv (SehleProgram *prog, unsigned int uniform, unsigned int nvalues, const float values[])
 {
+#ifdef SEHLE_VULKAN
+	program_set_uniform_float_data_vk (prog, uniform, nvalues, values);
+	return 1;
+#else
 	int loc = sehle_program_get_uniform_location (prog, uniform);
 	if (loc >= 0) glUniform1fv (loc, nvalues, values);
 	return loc >= 0;
+#endif
 }
 
 unsigned int
 sehle_program_setUniform2fv (SehleProgram *prog, unsigned int uniform, unsigned int nvalues, const float values[])
 {
+#ifdef SEHLE_VULKAN
+	program_set_uniform_float_data_vk (prog, uniform, 2 * nvalues, values);
+	return 1;
+#else
 	int loc = sehle_program_get_uniform_location (prog, uniform);
 	if (loc >= 0) glUniform2fv (loc, nvalues, values);
 	return loc >= 0;
+#endif
 }
 
 unsigned int
 sehle_program_setUniform3fv (SehleProgram *prog, unsigned int uniform, unsigned int nvalues, const float values[])
 {
+#ifdef SEHLE_VULKAN
+	program_set_uniform_float_data_vk (prog, uniform, 3 * nvalues, values);
+	return 1;
+#else
 	int loc = sehle_program_get_uniform_location (prog, uniform);
 	if (loc >= 0) glUniform3fv (loc, nvalues, values);
 	return loc >= 0;
+#endif
 }
 
 unsigned int
 sehle_program_setUniform4fv (SehleProgram *prog, unsigned int uniform, unsigned int nvalues, const float values[])
 {
+#ifdef SEHLE_VULKAN
+	program_set_uniform_float_data_vk (prog, uniform, 4 * nvalues, values);
+	return 1;
+#else
 	int loc = sehle_program_get_uniform_location (prog, uniform);
 	if (loc >= 0) glUniform4fv (loc, nvalues, values);
 	return loc >= 0;
+#endif
 }
 
 unsigned int
 sehle_program_setUniformMatrix3fv (SehleProgram *prog, unsigned int uniform, unsigned int nvalues, const float values[])
 {
+#ifdef SEHLE_VULKAN
+	program_set_uniform_float_data_vk (prog, uniform, 9 * nvalues, values);
+	return 1;
+#else
 	int loc = sehle_program_get_uniform_location (prog, uniform);
 	if (loc >= 0) glUniformMatrix3fv (loc, nvalues, 0, values);
 	return loc >= 0;
+#endif
 }
 
 unsigned int
 sehle_program_setUniformMatrix4fv (SehleProgram *prog, unsigned int uniform, unsigned int nvalues, const float values[])
 {
+#ifdef SEHLE_VULKAN
+	program_set_uniform_matrix4_vk (prog, uniform, nvalues, values);
+	return 1;
+#else
 	int loc = sehle_program_get_uniform_location (prog, uniform);
 	if (loc >= 0) glUniformMatrix4fv (loc, nvalues, 0, values);
 	return loc >= 0;
+#endif
 }
 
 unsigned int
 sehle_program_setUniformMatrix4x3fv (SehleProgram *prog, unsigned int uniform, unsigned int nvalues, unsigned int transpose, const float values[])
 {
+#ifdef SEHLE_VULKAN
+	(void) transpose;
+	/* mat4x3: 12 components. NOTE: the elea 3x4 layout vs std140 mat4x3 column
+	 * packing is not exercised by tutorial 1 (o2v unused for n_lights=0) and
+	 * must be verified with the deferred-lighting rework. */
+	program_set_uniform_float_data_vk (prog, uniform, 12 * nvalues, values);
+	return 1;
+#else
 	int loc = sehle_program_get_uniform_location (prog, uniform);
 	if (loc >= 0) glUniformMatrix4x3fv (loc, nvalues, transpose, values);
 	SEHLE_CHECK_ERRORS (0);
 	return loc >= 0;
+#endif
 }
 
 static void

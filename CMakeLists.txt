@@ -12,6 +12,18 @@ SET(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Build architectures for Mac OS
 find_package(SDL2)
 find_package(Doxygen)
 
+# Vulkan backend (migration Phase 1). The OpenGL path keeps compiling when
+# Vulkan is absent; enable explicitly with -DSEHLE_BACKEND_VULKAN=ON.
+option(SEHLE_BACKEND_VULKAN "Build the experimental Vulkan backend (MoltenVK)" OFF)
+option(SEHLE_VK_VALIDATION "Compile in Vulkan validation layer support" OFF)
+
+if(SEHLE_BACKEND_VULKAN)
+	# The macOS Vulkan SDK installs to /usr/local (outside the Homebrew prefix).
+	# Vulkan_INCLUDE_DIR / Vulkan_LIBRARY may also be set to override.
+	list(APPEND CMAKE_PREFIX_PATH /usr/local)
+	find_package(Vulkan REQUIRED)
+endif()
+
 # arikkei is a drop-in static library, expected either nested (az/arikkei) or as a
 # sibling (toplevel_project_dir/arikkei). If the parent project already added it,
 # that target is used instead. Linking the arikkei target resolves the library

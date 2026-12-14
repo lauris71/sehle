@@ -1,0 +1,18 @@
+/*
+ * Function library (no entry point).
+ *
+ * Linked into a GL program as an extra shader object; must be #include'd /
+ * concatenated into the main fragment shader for Vulkan (Phase 3).
+ */
+
+vec3
+exposure (vec3 color, float Lwmax)
+{
+	// Exposure calculation
+	float Lw = 0.299 * color.r + 0.587 * color.g + 0.114 * color.b;
+
+	// Stockham
+	float Ld = log (1.0 + Lw) / log (1.0 + Lwmax);
+
+	return color.rgb * (Ld / Lw);
+}

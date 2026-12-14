@@ -1,0 +1,52 @@
+#ifndef NUM_LIGHTS
+#define NUM_LIGHTS 0
+#endif
+
+#if NUM_LIGHTS
+#define HAS_LIGHTING 1
+#else
+#define HAS_LIGHTING 0
+#endif
+
+#ifndef HAS_COLORS
+#define HAS_COLORS 0
+#endif
+
+#ifndef HAS_TEXTURE
+#define HAS_TEXTURE 0
+#endif
+
+#include "per-frame.glsl"
+
+layout(location=0) in vec3 vertex;
+
+#if HAS_LIGHTING
+layout(location=1) in vec3 normal;
+layout(location=0) out vec3 interpolatedVertexEye;
+layout(location=1) out vec3 interpolatedNormalEye;
+#endif
+
+#if HAS_TEXTURE
+layout(location=2) in vec2 texcoord;
+layout(location=2) out vec2 interpolatedTexCoord;
+#endif
+
+#if HAS_COLORS
+layout(location=4) in vec4 color;
+layout(location=4) out vec4 interpolatedColor;
+#endif
+
+void main()
+{
+	gl_Position = o2v_projection * vec4(vertex, 1.0);
+#if HAS_LIGHTING
+	interpolatedVertexEye = o2v * vec4(vertex, 1.0);
+	interpolatedNormalEye = o2v * vec4(normal, 0.0);
+#endif
+#if HAS_TEXTURE
+	interpolatedTexCoord = texcoord;
+#endif
+#if HAS_COLORS
+	interpolatedColor = color;
+#endif
+}

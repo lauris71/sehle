@@ -1,0 +1,31 @@
+#ifndef DEPTH
+#define DEPTH 0
+#endif
+
+layout(set=0, binding=0, std140) uniform SehleParams {
+	mat4x3 o2v;
+	mat4 o2v_projection;
+#if DEPTH
+	float max_depth;
+#endif
+};
+
+layout(location=0) in vec3 vertex;
+
+layout(location=0) out vec3 interpolatedVertexObject;
+layout(location=1) out vec3 interpolatedVertexEye;
+
+#if DEPTH
+layout(location=4) in vec4 color;
+layout(location=2) out float interpolatedDepth;
+#endif
+
+void main()
+{
+	interpolatedVertexObject = vertex;
+	interpolatedVertexEye = o2v * vec4(vertex.xy, 0.0, 1.0);
+	gl_Position = o2v_projection * vec4(vertex.xy, 0.0, 1.0);
+#if DEPTH
+	interpolatedDepth = max (max_depth * color.r, -vertex.z);
+#endif
+}

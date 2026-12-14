@@ -17,6 +17,10 @@ typedef struct _SehleRenderTargetClass SehleRenderTargetClass;
 
 #include <sehle/resource.h>
 
+#ifdef SEHLE_VULKAN
+typedef struct _SehleVkRenderTarget SehleVkRenderTarget;
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -26,6 +30,10 @@ struct _SehleRenderTarget {
 
 	unsigned int width;
 	unsigned int height;
+#ifdef SEHLE_VULKAN
+	/* Vulkan render pass + framebuffer (NULL until built). */
+	SehleVkRenderTarget *vk;
+#endif
 };
 
 struct _SehleRenderTargetClass {

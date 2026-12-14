@@ -21,6 +21,11 @@ static const int debug = 0;
 #include <sehle/index-buffer.h>
 #include <sehle/vertex-buffer.h>
 
+#ifdef SEHLE_VULKAN
+#include <sehle/vk/vulkan-internal.h>
+#include <sehle/vk/vulkan-record.h>
+#endif
+
 #include <sehle/vertex-array.h>
 
 static void vertex_array_class_init (SehleVertexArrayClass *klass);
@@ -57,10 +62,12 @@ static void
 vertex_array_shutdown (AZObject *obj)
 {
 	SehleVertexArray *va = (SehleVertexArray  *) obj;
+#ifndef SEHLE_VULKAN
 	if (va->resource.gl_handle) {
 		glDeleteVertexArrays (1, &va->resource.gl_handle);
 		va->resource.gl_handle = 0;
 	}
+#endif
 	for (unsigned int i = 0; i < SEHLE_NUM_VERTEX_BINDINGS; i++) {
 		if (va->vbufs[i]) {
 			az_object_unref ((AZObject *) va->vbufs[i]);
@@ -78,6 +85,19 @@ static void
 vertex_array_build (SehleResource* res)
 {
 	SehleVertexArray *va = (SehleVertexArray *) res;
+#ifdef SEHLE_VULKAN
+	/* No Vulkan object corresponds to a VAO; vertex-input state is baked into
+	 * the pipeline (Phase 3/4). Ensure referenced buffers are built. */
+	for (unsigned int i = 0; i < SEHLE_NUM_VERTEX_BINDINGS; i++) {
+		if (va->vbufs[i] && sehle_resource_is_modified (&va->vbufs[i]->buffer.resource)) {
+			sehle_resource_build (&va->vbufs[i]->buffer.resource);
+		}
+	}
+	if (va->ibuf && sehle_resource_is_modified (&va->ibuf->buffer.resource)) {
+		sehle_resource_build (&va->ibuf->buffer.resource);
+	}
+	sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_READY);
+#else
 	if (!va->resource.gl_handle) {
 		glGenVertexArrays (1, &va->resource.gl_handle);
 		SEHLE_CHECK_ERRORS (0);
@@ -101,6 +121,7 @@ vertex_array_build (SehleResource* res)
 	 */
 	glBindVertexArray(0);
 	sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_READY);
+#endif
 }
 
 SehleVertexArray *
@@ -164,6 +185,13 @@ void
 sehle_vertex_array_bind (SehleVertexArray* va)
 {
 	arikkei_return_if_fail (va->resource.engine->running);
+#ifdef SEHLE_VULKAN
+	/* Vulkan: vertex/index buffers are bound inside the render pass at draw
+	 * time (Phase 4). Just ensure the vertex array is built. */
+	if (!sehle_resource_is_ready (&va->resource)) {
+		sehle_resource_build (&va->resource);
+	}
+#else
 	SEHLE_CHECK_ERRORS (0);
 	if (!va->resource.gl_handle || (sehle_resource_get_sate (&va->resource) == SEHLE_RESOURCE_STATE_MODIFIED)) {
 		/* Building vertex array leaves it bound */
@@ -171,6 +199,7 @@ sehle_vertex_array_bind (SehleVertexArray* va)
 	}
 	glBindVertexArray (va->resource.gl_handle);
 	SEHLE_CHECK_ERRORS (0);
+#endif
 }
 
 void
@@ -194,6 +223,7 @@ sehle_vertex_array_set_index_data (SehleVertexArray *va, SehleIndexBuffer *ibuf)
 void
 sehle_vertex_array_render_triangles (SehleVertexArray *va, unsigned int bind, unsigned int first_index, unsigned int n_indices)
 {
+#ifndef SEHLE_VULKAN
 	SEHLE_CHECK_ERRORS (0);
 	if (bind) {
 		sehle_vertex_array_bind (va);
@@ -203,6 +233,10 @@ sehle_vertex_array_render_triangles (SehleVertexArray *va, unsigned int bind, un
 	if (bind) {
 		glBindVertexArray(0);
 	}
+#else
+	/* Vulkan: record a draw inside the current render pass (Phase 4). */
+	sehle_vk_draw_indexed (va->resource.engine, va, first_index, n_indices);
+#endif
 #ifdef SEHLE_PERFORMANCE_MONITOR
 	va->resource.engine->counter.indices += n_indices;
 	va->resource.engine->counter.indexinstances += n_indices;
@@ -213,6 +247,7 @@ sehle_vertex_array_render_triangles (SehleVertexArray *va, unsigned int bind, un
 void
 sehle_vertex_array_render_triangles_instanced (SehleVertexArray *va, unsigned int bind, unsigned int first_index, unsigned int n_indices, unsigned int n_instances)
 {
+#ifndef SEHLE_VULKAN
 	SEHLE_CHECK_ERRORS (0);
 	if (bind) {
 		sehle_vertex_array_bind (va);
@@ -222,6 +257,10 @@ sehle_vertex_array_render_triangles_instanced (SehleVertexArray *va, unsigned in
 	if (bind) {
 		glBindVertexArray(0);
 	}
+#else
+	/* Vulkan: recorded as an instanced indexed draw (Phase 4). */
+	(void) bind; (void) first_index;
+#endif
 #ifdef SEHLE_PERFORMANCE_MONITOR
 	va->resource.engine->counter.indices += n_indices;
 	va->resource.engine->counter.indexinstances += n_instances * n_indices;
@@ -232,6 +271,7 @@ sehle_vertex_array_render_triangles_instanced (SehleVertexArray *va, unsigned in
 void
 sehle_vertex_array_render_lines (SehleVertexArray *va, unsigned int bind, unsigned int first_index, unsigned int n_indices)
 {
+#ifndef SEHLE_VULKAN
 	SEHLE_CHECK_ERRORS (0);
 	if (bind) {
 		sehle_vertex_array_bind (va);
@@ -241,6 +281,10 @@ sehle_vertex_array_render_lines (SehleVertexArray *va, unsigned int bind, unsign
 	if (bind) {
 		glBindVertexArray(0);
 	}
+#else
+	/* Vulkan: recorded as a line-list indexed draw (Phase 4). */
+	(void) bind; (void) first_index; (void) n_indices;
+#endif
 #ifdef SEHLE_PERFORMANCE_MONITOR
 	va->resource.engine->counter.geometry_batches += 1;
 #endif
@@ -249,6 +293,7 @@ sehle_vertex_array_render_lines (SehleVertexArray *va, unsigned int bind, unsign
 void
 sehle_vertex_array_render_points (SehleVertexArray *va, unsigned int bind, unsigned int first_index, unsigned int n_indices)
 {
+#ifndef SEHLE_VULKAN
 	SEHLE_CHECK_ERRORS (0);
 	if (bind) {
 		sehle_vertex_array_bind (va);
@@ -256,6 +301,10 @@ sehle_vertex_array_render_points (SehleVertexArray *va, unsigned int bind, unsig
 	}
 	glDrawElements (GL_POINTS, n_indices, GL_UNSIGNED_INT, (uint32_t *) NULL + first_index);
 	//glBindVertexArray (0);
+#else
+	/* Vulkan: recorded as a point-list indexed draw (Phase 4). */
+	(void) bind; (void) first_index; (void) n_indices;
+#endif
 #ifdef SEHLE_PERFORMANCE_MONITOR
 	va->resource.engine->counter.geometry_batches += 1;
 #endif

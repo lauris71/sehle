@@ -74,10 +74,12 @@ sehle_program_foliage_get_reference (SehleEngine *engine, unsigned int flags, un
 	if (!sehle_resource_is_initialized (&prog->resource)) {
 		sehle_program_add_shader (prog, foliage_get_shader (engine, SEHLE_SHADER_VERTEX, flags, max_instances));
 		sehle_program_add_shader (prog, foliage_get_shader (engine, SEHLE_SHADER_FRAGMENT, flags, max_instances));
+#ifndef SEHLE_VULKAN
 		SehleShader *shader = sehle_shader_fetch_from_file (engine, "findTangentSpace.txt", SEHLE_SHADER_FRAGMENT);
 		sehle_program_add_shader (prog, shader);
 		shader = sehle_shader_fetch_from_file (engine, "encodeGBuffer.txt", SEHLE_SHADER_FRAGMENT);
 		sehle_program_add_shader (prog, shader);
+#endif
 		sehle_program_set_uniform_names (prog, 0, SEHLE_NUM_UNIFORMS, (const unsigned char **) sehle_uniforms);
 		sehle_program_set_uniform_names (prog, SEHLE_NUM_UNIFORMS, SEHLE_PROGRAM_FOLIAGE_NUM_UNIFORMS - SEHLE_NUM_UNIFORMS, (const unsigned char **) uniforms);
 	}

@@ -39,6 +39,11 @@ static const int debug = 0;
 
 #include <sehle/render-context.h>
 
+#ifdef SEHLE_VULKAN
+#include <sehle/vk/vulkan-internal.h>
+#include <sehle/vk/vulkan-record.h>
+#endif
+
 
 struct _SehleRenderListEntry {
 	SehleRenderableHandle renderable;
@@ -290,6 +295,10 @@ sehle_render_context_add_reflection (SehleRenderContext *ctx, const EleaPlane3f 
 void
 sehle_render_context_clear (SehleRenderContext* ctx, unsigned int depth, unsigned int color, const EleaColor4f* bg)
 {
+#ifdef SEHLE_VULKAN
+	sehle_render_context_bind (ctx);
+	sehle_vk_frame_begin (ctx->engine->vk, ctx->render_state.target, depth, color, &bg->r);
+#else
 	GLbitfield mask = 0;
 	/* fixme: This is suboptimal - bind only target and viewport? */
 	sehle_render_context_bind (ctx);
@@ -302,6 +311,7 @@ sehle_render_context_clear (SehleRenderContext* ctx, unsigned int depth, unsigne
 		mask |= GL_COLOR_BUFFER_BIT;
 	}
 	glClear (mask);
+#endif
 }
 
 void
@@ -596,6 +606,11 @@ sehle_render_context_display_frame (SehleRenderContext *ctx, SehleRenderableImpl
 void
 sehle_render_context_finish_frame (SehleRenderContext *ctx)
 {
+#ifdef SEHLE_VULKAN
+	/* End the offscreen pass and submit (blocking). Presenting is a separate
+	 * engine API (Phase 5). */
+	sehle_vk_frame_end (ctx->engine->vk);
+#endif
 	// Clear render list
 	ctx->render_list.length = 0;
 	for (unsigned int i = 0; i < ctx->nreflections; i++) {

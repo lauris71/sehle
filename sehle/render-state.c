@@ -128,6 +128,7 @@ sehle_render_state_set_viewport (SehleRenderState *rstate, unsigned int x0, unsi
 void
 sehle_set_render_state (SehleRenderState *rstate)
 {
+#ifndef SEHLE_VULKAN
 	unsigned int i;
 	if (rstate->flags & SEHLE_CULL) {
 		glEnable (GL_CULL_FACE);
@@ -187,12 +188,14 @@ sehle_set_render_state (SehleRenderState *rstate)
 		}
 	}
 	glViewport (rstate->viewport.x0, rstate->viewport.y0, rstate->viewport.x1 - rstate->viewport.x0, rstate->viewport.y1 - rstate->viewport.y0);
+#endif
 }
 
 void
 sehle_update_render_state (SehleRenderState *current_state, const SehleRenderState *new_state)
 {
 	unsigned int i;
+#ifndef SEHLE_VULKAN
 	SEHLE_CHECK_ERRORS (0);
 	if (current_state->flags != new_state->flags) {
 		/* Cull faces */
@@ -273,12 +276,23 @@ sehle_update_render_state (SehleRenderState *current_state, const SehleRenderSta
 	}
 	sehle_update_viewport (current_state, &new_state->viewport);
 	SEHLE_CHECK_ERRORS (0);
+#else
+	/* Vulkan: the render state is only recorded; pipelines bind at draw time. */
+	current_state->flags = new_state->flags;
+	sehle_update_program (current_state, new_state->program);
+	sehle_update_render_target (current_state, new_state->target);
+	for (i = 0; i < SEHLE_RENDER_STATE_NUM_TEXTURES; i++) {
+		sehle_update_texture (current_state, i, new_state->textures[i]);
+	}
+	sehle_update_viewport (current_state, &new_state->viewport);
+#endif
 }
 
 void
 sehle_update_render_flags (SehleRenderState *current_state, unsigned int flags)
 {
 	if (current_state->flags != flags) {
+#ifndef SEHLE_VULKAN
 		/* Cull faces */
 		if ((current_state->flags ^ flags) & SEHLE_CULL) {
 			if (flags & SEHLE_CULL) {
@@ -340,6 +354,7 @@ sehle_update_render_flags (SehleRenderState *current_state, unsigned int flags)
 			}
 			SEHLE_CHECK_ERRORS (0);
 		}
+#endif
 		current_state->flags = flags;
 	}
 }
@@ -352,13 +367,18 @@ sehle_update_program (SehleRenderState *current_state, SehleProgram *prog)
 		current_state->program = prog;
 		if (current_state->program) {
 			az_object_ref (AZ_OBJECT (current_state->program));
+#ifndef SEHLE_VULKAN
 			glUseProgram (sehle_resource_get_handle (&current_state->program->resource));
+#endif
 #ifdef SEHLE_PERFORMANCE_MONITOR
 			current_state->program->resource.engine->counter.program_switches += 1;
 #endif
-		} else {
+		}
+#ifndef SEHLE_VULKAN
+		else {
 			glUseProgram (0);
 		}
+#endif
 	}
 }
 
@@ -370,13 +390,18 @@ sehle_update_render_target (SehleRenderState *current_state, SehleRenderTarget *
 		current_state->target = tgt;
 		if (current_state->target) {
 			az_object_ref (AZ_OBJECT (current_state->target));
+#ifndef SEHLE_VULKAN
 			glBindFramebuffer (GL_FRAMEBUFFER, sehle_resource_get_handle (&current_state->target->resource));
+#endif
 #ifdef SEHLE_PERFORMANCE_MONITOR
 			current_state->target->resource.engine->counter.rendertarget_binds += 1;
 #endif
-		} else {
+		}
+#ifndef SEHLE_VULKAN
+		else {
 			glBindFramebuffer (GL_FRAMEBUFFER, 0);
 		}
+#endif
 	}
 }
 
@@ -389,7 +414,9 @@ sehle_update_texture (SehleRenderState *current_state, unsigned int idx, SehleTe
 		if (current_state->textures[idx]) {
 			az_object_ref (AZ_OBJECT (current_state->textures[idx]));
 			/* fixme: use get_handle method and put OpenGL here? */
+#ifndef SEHLE_VULKAN
 			sehle_texture_bind (current_state->textures[idx], idx);
+#endif
 		}
 	}
 }
@@ -399,6 +426,8 @@ sehle_update_viewport (SehleRenderState *current_state, const NRRectl *vport)
 {
 	if ((current_state->viewport.x0 != vport->x0) || (current_state->viewport.y0 != vport->y0) || (current_state->viewport.x1 != vport->x1) || (current_state->viewport.y1 != vport->y1)) {
 		current_state->viewport = *vport;
+#ifndef SEHLE_VULKAN
 		glViewport (current_state->viewport.x0, current_state->viewport.y0, current_state->viewport.x1 - current_state->viewport.x0, current_state->viewport.y1 - current_state->viewport.y0);
+#endif
 	}
 }
