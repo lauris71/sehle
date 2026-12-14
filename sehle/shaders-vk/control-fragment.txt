@@ -17,17 +17,17 @@
 #endif
 
 layout(push_constant) uniform MaterialParams {
-	vec4 diffuse;
-	float opacity;
+	layout(offset = 128) vec4 diffuse;
+	layout(offset = 144) float opacity;
 #if HAS_LIGHTING
-	vec4 ambient;
-	vec3 light_direction[NUM_LIGHTS];
-	vec4 light_color[NUM_LIGHTS];
+	layout(offset = 160) vec4 ambient;
+	layout(offset = 176) vec3 light_direction[NUM_LIGHTS];
+	layout(offset = 240) vec4 light_color[NUM_LIGHTS];
 #endif
 };
 
 #if HAS_TEXTURE
-layout(set=0, binding=1) uniform sampler2D colorSampler;
+layout(set=0, binding=3) uniform sampler2D colorSampler;
 layout(location=2) in vec2 interpolatedTexCoord;
 #endif
 

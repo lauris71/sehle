@@ -229,7 +229,7 @@ sehle_vk_post_process_bind_texture (SehleVkPostProcess *pp, VkImageView view, Vk
 	memset (&write, 0, sizeof (write));
 	write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 	write.dstSet = pp->descriptor_set;
-	write.dstBinding = 1;
+	write.dstBinding = SEHLE_VK_BINDING_SAMPLER_BASE;
 	write.dstArrayElement = 0;
 	write.descriptorCount = 1;
 	write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;

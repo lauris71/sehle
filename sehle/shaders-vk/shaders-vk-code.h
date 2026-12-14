@@ -55,6 +55,10 @@ extern const char foliage_gbuf_vertex_txt_0_data[];
 extern unsigned int foliage_gbuf_vertex_txt_0_size;
 extern uint64_t foliage_gbuf_vertex_txt_size;
 
+extern const char frame_params_glsl_0_data[];
+extern unsigned int frame_params_glsl_0_size;
+extern uint64_t frame_params_glsl_size;
+
 extern const char fullscreen_triangle_txt_0_data[];
 extern unsigned int fullscreen_triangle_txt_0_size;
 extern uint64_t fullscreen_triangle_txt_size;
@@ -63,6 +67,10 @@ extern const char light_fragment_glsl_0_data[];
 extern unsigned int light_fragment_glsl_0_size;
 extern uint64_t light_fragment_glsl_size;
 
+extern const char light_params_glsl_0_data[];
+extern unsigned int light_params_glsl_0_size;
+extern uint64_t light_params_glsl_size;
+
 extern const char light_vertex_glsl_0_data[];
 extern unsigned int light_vertex_glsl_0_size;
 extern uint64_t light_vertex_glsl_size;
@@ -70,6 +78,10 @@ extern uint64_t light_vertex_glsl_size;
 extern const char lightvolume_fragment_txt_0_data[];
 extern unsigned int lightvolume_fragment_txt_0_size;
 extern uint64_t lightvolume_fragment_txt_size;
+
+extern const char object_params_glsl_0_data[];
+extern unsigned int object_params_glsl_0_size;
+extern uint64_t object_params_glsl_size;
 
 extern const char occlusion_fragment_txt_0_data[];
 extern unsigned int occlusion_fragment_txt_0_size;
@@ -95,13 +107,13 @@ extern const char particles_vertex_txt_0_data[];
 extern unsigned int particles_vertex_txt_0_size;
 extern uint64_t particles_vertex_txt_size;
 
-extern const char per_frame_glsl_0_data[];
-extern unsigned int per_frame_glsl_0_size;
-extern uint64_t per_frame_glsl_size;
-
 extern const char postprocess_color_fragment_txt_0_data[];
 extern unsigned int postprocess_color_fragment_txt_0_size;
 extern uint64_t postprocess_color_fragment_txt_size;
+
+extern const char push_object_glsl_0_data[];
+extern unsigned int push_object_glsl_0_size;
+extern uint64_t push_object_glsl_size;
 
 extern const char sky_fragment_txt_0_data[];
 extern unsigned int sky_fragment_txt_0_size;

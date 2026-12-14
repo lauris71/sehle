@@ -57,6 +57,10 @@ sehle_build_geometry (SehleEngine *engine, unsigned int type)
 		sehle_vertex_array_set_vertex_data (va, 1, vb);
 		sehle_vertex_array_set_vertex_data (va, 2, vb);
 		sehle_vertex_array_set_index_data (va, ib);
+		/* The vertex array holds a reference per binding; release the creation
+		 * references from sehle_engine_get_vertex/index_buffer. */
+		az_object_unref ((AZObject *) vb);
+		az_object_unref ((AZObject *) ib);
 	} else if (type == SEHLE_GEOMETRY_UNIT_CUBE_INSIDE) {
 		vb = sehle_engine_get_vertex_buffer (engine, "UnitCubeInside", SEHLE_BUFFER_STATIC);
 		ib = sehle_engine_get_index_buffer (engine, "UnitCubeInside", SEHLE_BUFFER_STATIC);
@@ -74,6 +78,8 @@ sehle_build_geometry (SehleEngine *engine, unsigned int type)
 		sehle_vertex_array_set_vertex_data (va, 1, vb);
 		sehle_vertex_array_set_vertex_data (va, 2, vb);
 		sehle_vertex_array_set_index_data (va, ib);
+		az_object_unref ((AZObject *) vb);
+		az_object_unref ((AZObject *) ib);
 	} else if (type == SEHLE_GEOMETRY_STREAM_256) {
 		vb = sehle_engine_get_vertex_buffer (engine, NULL, SEHLE_BUFFER_STREAM);
 		ib = sehle_engine_get_index_buffer (engine, NULL, SEHLE_BUFFER_STATIC);

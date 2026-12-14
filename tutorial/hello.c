@@ -168,7 +168,7 @@ run_vulkan (void)
 
         sehle_render_context_bind(&ctx);
         EleaColor4f bg = {0.32f, 0.3f, 0.27f, 1.0f};
-        sehle_render_context_clear(&ctx, 1, 1, &bg);
+        sehle_render_context_begin_frame(&ctx, 1, 1, &bg);
         sehle_render_context_display_frame(&ctx, SEHLE_STATIC_MESH_RENDERABLE_IMPLEMENTATION, &mesh.renderable_inst, 1, SEHLE_STAGE_FORWARD);
         sehle_render_context_render(&ctx, SEHLE_STAGE_FORWARD, SEHLE_RENDER_FORWARD, 1, 0);
         sehle_render_context_finish_frame(&ctx);
@@ -400,7 +400,7 @@ run_opengl (void)
         sehle_render_context_bind(&ctx);
         /* Clear frame */
         EleaColor4f bg = {0.32f, 0.3f, 0.27f};
-        sehle_render_context_clear (&ctx, 1, 1, &bg);
+        sehle_render_context_begin_frame (&ctx, 1, 1, &bg);
         /* Display renderable */
         sehle_render_context_display_frame(&ctx, SEHLE_STATIC_MESH_RENDERABLE_IMPLEMENTATION, &mesh.renderable_inst, 1, SEHLE_STAGE_FORWARD);
         /* Render everything that was submitted at display stage  */

@@ -16,7 +16,7 @@
 #define HAS_TEXTURE 0
 #endif
 
-#include "per-frame.glsl"
+#include "push-object.glsl"
 
 layout(location=0) in vec3 vertex;
 

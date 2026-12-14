@@ -498,4 +498,57 @@ Not needed for tutorial 1; each is its own step with its own render pass:
   by the projection flip alone — `sehle_render_context_clear`/the view matrix
   (`elea_mat3x4f_set_look_at` with `+Z` up) contributes the remaining
   orientation factor — so the GL-native CCW convention is preserved end-to-end.
+- **Uniform rearrangement (frequency-tiered) + `begin_frame` rename done.**
+  The single per-frame UBO was replaced with a three-tier uniform model plus a
+  per-object push range:
+  - **Binding 0 `FrameParams`** (`projection`, `r_projection`, `clip_plane`) —
+    truly per-frame, published once in `sehle_render_context_render` (not by the
+    materials). `projection` is GL-clip pre-multiplied by `C=diag(1,-1,0.5,0.5)`;
+    `r_projection` (added for completeness, for eye-space reconstruction) is
+    post-multiplied by `C^-1`.
+  - **Binding 1 `LightParams`** — the forward light block (global_ambient +
+    light_ambient/diffuse/direct/pos/dir/point_attn/spot_attn), resolving the
+    DNS-FORWARD push overflow. std140 vec4 packing handled by the writer via a
+    per-uniform `components`/`stride` (vec3 light groups use 3-in-4).
+  - **Binding 2 `ObjectParams`** — `as2s`/`o2v_array` (reserved, dynamic later).
+  - **Push constants** — per-object `o2v_projection` (mat4 @0) + `o2v` (mat4x3
+    @64, elea row-major 3×4 transposed+padded on upload); material data at 128.
+  - **Samplers** shifted to bindings 3..18 (color@3, normal@4, specular@5,
+    ambient@6).
+  - The uniform resolver is now program-aware (`sehle_vk_uniform_resolve(prog,
+    name, &tier,&offset,&components,&stride)`), disambiguating e.g. "ambient"
+    (Control vec4 vs DNS scalar).
+  - `sehle_render_context_clear` → `sehle_render_context_begin_frame` (public
+    rename; it begins the command buffer/render pass on Vulkan and clears on GL).
+    `static_mesh_render` no longer writes `projection` under Vulkan (still does
+    under GL, since other GL renderables reuse it).
+  - Verified: tutorial 1 renders with **zero validation errors/leaks**; GL
+    build/tutorial unchanged.
+- **MaterialDNS + forward lights done (tutorial 2 on Vulkan).**
+  - `material_dns_bind` under Vulkan writes only per-material data (diffuse/
+    specular/shininess/ambient → push constants; textures → samplers); the
+    per-frame `clip_plane` and the forward light block are guarded with
+    `#ifndef SEHLE_VULKAN` and handed to the engine instead.
+  - `sehle_vk_light_write(vk, ctx)` fills the `LightParams` UBO (binding 1) from
+    the render context's collected lights (global_ambient + light ambient/
+    diffuse/direct/pos/dir/point_attn/spot_attn), called once per frame in
+    `sehle_render_context_render`. In forward mode the lights do **not** render
+    geometry — `light_display` just fills `ctx->lights[]`/`numlights` via
+    `sehle_render_context_add_light` (confirmed: `setup_forward` sets
+    `info.pos`/`info.point_attn`/`info.spot_attn`; no `schedule_render`).
+  - `tutorial/hello2.c` ported to Vulkan (offscreen RGBA+depth target, shared
+    scene code, `SDL_Vulkan_CreateSurface`, `present_render_target`), plus proper
+    scene-object teardown.
+  - **Three real resource-lifecycle bugs fixed along the way:**
+    1. `sehle_program_dns_get_reference` / `sehle_depth_program_get_reference`
+       leaked a reference per shader (never unref'd the fetched shaders); now
+       unref'd after `sehle_program_add_shader` (same as material-control).
+    2. `sehle_material_dns_delete` did not call `sehle_material_release`, so the
+       material's program references were never dropped.
+    3. `sehle_build_geometry`'s UNIT_CUBE_OUTSIDE/INSIDE branches never released
+       the vertex/index buffer creation references (the GRID branch did), leaking
+       4 buffers = 8 Vulkan objects; now unref'd after `set_vertex_data`/`set_index_data`.
+  - Verified: tutorial 2 renders the forward-lit platform + cube with **zero
+    validation errors/leaks** (one benign "attribute 2 not consumed" warning,
+    expected for the no-texture variant); GL build/tutorial unchanged.
 - Phase 6 —

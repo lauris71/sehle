@@ -137,7 +137,7 @@ sehle_vk_draw_indexed (SehleEngine *engine, SehleVertexArray *va,
 
 	vkCmdBindPipeline (cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
 	vkCmdBindDescriptorSets (cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk->pipeline_layout,
-		0, 1, &vk->per_frame_set, 0, NULL);
+		0, 1, &vk->global_set, 0, NULL);
 
 	if (vk->push_size > 0) {
 		vkCmdPushConstants (cmd, vk->pipeline_layout,

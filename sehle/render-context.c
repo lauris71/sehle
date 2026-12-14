@@ -42,6 +42,7 @@ static const int debug = 0;
 #ifdef SEHLE_VULKAN
 #include <sehle/vk/vulkan-internal.h>
 #include <sehle/vk/vulkan-record.h>
+#include <sehle/vk/vulkan-pipeline.h>
 #endif
 
 
@@ -293,7 +294,7 @@ sehle_render_context_add_reflection (SehleRenderContext *ctx, const EleaPlane3f 
 }
 
 void
-sehle_render_context_clear (SehleRenderContext* ctx, unsigned int depth, unsigned int color, const EleaColor4f* bg)
+sehle_render_context_begin_frame (SehleRenderContext* ctx, unsigned int depth, unsigned int color, const EleaColor4f* bg)
 {
 #ifdef SEHLE_VULKAN
 	sehle_render_context_bind (ctx);
@@ -379,6 +380,16 @@ sehle_render_context_render_forward (SehleRenderContext* ctx)
 void
 sehle_render_context_render (SehleRenderContext *ctx, unsigned int render_stage, unsigned int render_type, unsigned int mat_mask, unsigned int mat_val)
 {
+#ifdef SEHLE_VULKAN
+	/* Publish the per-frame view once (view state and render list are final
+	 * here): clip-corrected projection, inverse r_projection, view-space clip
+	 * plane. Idempotent, so multiple stage passes in one frame are safe. */
+	EleaPlane3f clip_view;
+	elea_mat3x4f_transform_plane (&clip_view, &ctx->w2v, &ctx->clip_plane);
+	sehle_vk_frame_write (ctx->engine->vk, ctx->proj.c, ctx->rproj.c, clip_view.c);
+	/* Forward-light data (collected by light ::display via add_light). */
+	sehle_vk_light_write (ctx->engine->vk, ctx);
+#endif
 	sehle_engine_set_render_state (ctx->engine, &ctx->render_state);
 	render_context_render_list (ctx, render_stage, render_type, mat_mask, mat_val);
 }

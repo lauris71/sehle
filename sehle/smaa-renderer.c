@@ -351,7 +351,7 @@ sehle_smaa_renderer_render (SehleSMAARenderer *rend, SehleRenderTarget *tgt, Seh
 	sehle_render_context_reset (&rend->ctx);
 	sehle_render_context_set_target (&rend->ctx, &rend->targets[SEHLE_SMAA_EDGES_TARGET]->render_target);
 	sehle_render_context_set_viewport (&rend->ctx, 0, 0, rend->target_width, rend->target_height);
-	sehle_render_context_clear (&rend->ctx, 0, 1, &EleaColor4fTransparent);
+	sehle_render_context_begin_frame (&rend->ctx, 0, 1, &EleaColor4fTransparent);
 	sehle_render_context_set_program (&rend->ctx, rend->programs[SEHLE_SMAA_EDGES_PROGRAM]);
 	rend->ctx.render_state.flags = SEHLE_RENDER_STATE_DEFAULT;
 	sehle_render_flags_clear (&rend->ctx.render_state.flags, SEHLE_DEPTH_TEST | SEHLE_DEPTH_WRITE);
@@ -376,7 +376,7 @@ sehle_smaa_renderer_render (SehleSMAARenderer *rend, SehleRenderTarget *tgt, Seh
 	/* Blending weights */
 	SEHLE_CHECK_ERRORS (0);
 	sehle_render_context_set_target (&rend->ctx, SEHLE_RENDER_TARGET (rend->targets[SEHLE_SMAA_WEIGHTS_TARGET]));
-	sehle_render_context_clear (&rend->ctx, 0, 1, &EleaColor4fTransparent);
+	sehle_render_context_begin_frame (&rend->ctx, 0, 1, &EleaColor4fTransparent);
 	sehle_render_context_set_program (&rend->ctx, rend->programs[SEHLE_SMAA_WEIGHTS_PROGRAM]);
 	sehle_render_context_set_texture_to_channel (&rend->ctx, &rend->textures[SEHLE_SMAA_EDGES_TEXTURE]->texture, 0);
 	sehle_render_context_set_texture_to_channel (&rend->ctx, &rend->textures[SEHLE_SMAA_AREA_TEXTURE]->texture, 1);

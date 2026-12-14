@@ -19,7 +19,8 @@
 
 #define HAS_TEXTURE (HAS_DIFFUSE_TEXTURE || HAS_NORMAL_TEXTURE || HAS_SPECULAR_TEXTURE || HAS_AMBIENT_TEXTURE)
 
-#include "per-frame.glsl"
+#include "push-object.glsl"
+#include "object-params.glsl"
 
 layout(location=0) in vec3 vertex;
 layout(location=1) in vec3 normal;

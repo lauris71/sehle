@@ -8,17 +8,20 @@
 //
 
 /*
- * Vulkan pipeline + uniform-model backend (Phase 3).
+ * Vulkan pipeline + uniform-model backend (Phase 3/4).
  *
- * Uniform model (finalized here):
- *  - One shared per-frame UBO at set=0 binding=0 (struct SehleVkPerFrame).
- *  - Material/instance data travels via push constants (128 bytes).
- *  - Samplers occupy set=0 bindings 1..SEHLE_VK_NUM_SAMPLER_BINDINGS.
+ * Uniform model (frequency-tiered):
+ *  - set=0 binding 0: FrameParams UBO  (projection, r_projection, clip_plane)
+ *  - set=0 binding 1: LightParams UBO  (forward light block)
+ *  - set=0 binding 2: ObjectParams UBO (as2s skin, o2v_array instancing; dynamic)
+ *  - push constants: per-object transforms (o2v_projection, o2v) + material data
+ *  - samplers: set=0 bindings 3..18
  *
- * The engine owns the (single) descriptor set layout, pipeline layout and the
- * per-frame UBO, which every program shares. Graphics pipelines are created on
- * demand and cached, keyed by (vertex+ fragment module, render pass, render
- * state flags, vertex input layout).
+ * The engine owns the (single) descriptor set layout, pipeline layout, the four
+ * persistent UBO buffers (frame/light/object) and the sampler descriptors, which
+ * every program shares. Graphics pipelines are created on demand and cached,
+ * keyed by (vertex+ fragment module, render pass, render state flags, vertex
+ * input layout).
  */
 
 #include <sehle/vk/vulkan-internal.h>
@@ -29,47 +32,87 @@ extern "C" {
 
 typedef struct _SehleProgram SehleProgram;
 typedef struct _SehleVertexArray SehleVertexArray;
+typedef struct _SehleRenderContext SehleRenderContext;
 
-/* Number of texture/sampler descriptor bindings (bindings 1..N, binding 0 is
- * the per-frame UBO). Matches SEHLE_RENDER_STATE_NUM_TEXTURES. */
+/* Number of texture/sampler descriptor bindings. Samplers occupy bindings
+ * 3..(3+N-1); bindings 0..2 are the frame/light/object UBOs. */
 #define SEHLE_VK_NUM_SAMPLER_BINDINGS 16
 #define SEHLE_VK_NUM_BONES 32
 #define SEHLE_VK_MAX_INSTANCES 128
+#define SEHLE_VK_MAX_LIGHTS 4
 
-/* Push constant range reserved for material/instance data. The actual range is
- * clamped to the device's maxPushConstantsSize at pipeline-layout creation.
- * (Upper-bound constant lives in vulkan-internal.h.) */
-#ifndef SEHLE_VK_PUSH_CONSTANT_SIZE
-#define SEHLE_VK_PUSH_CONSTANT_SIZE 512
-#endif
+#define SEHLE_VK_BINDING_FRAME 0
+#define SEHLE_VK_BINDING_LIGHT 1
+#define SEHLE_VK_BINDING_OBJECT 2
+#define SEHLE_VK_BINDING_SAMPLER_BASE 3
 
 /*
- * std140 layout of the per-frame UBO (set=0 binding=0). Offsets must match the
- * `PerFrame` block in per-frame.glsl exactly.
- *   o2v_projection (mat4)     @ 0
- *   o2v            (mat4x3)   @ 64
- *   projection     (mat4)     @ 128
- *   clip_plane     (vec4)     @ 192
- *   as2s           (mat4x3[32])    @ 208
- *   o2v_array      (mat4x3[128])   @ 2256
+ * std140 layouts (byte offsets). Each must match the corresponding
+ * `FrameParams`/`LightParams`/`ObjectParams` block in the shaders exactly.
+ *
+ * FrameParams (binding 0):
+ *   projection    mat4           @ 0
+ *   r_projection  mat4           @ 64
+ *   clip_plane    vec4           @ 128
+ * LightParams (binding 1): all members vec4 so offsets are trivial.
+ *   global_ambient vec4          @ 0
+ *   light_ambient  vec4[4]       @ 16
+ *   light_diffuse  vec4[4]       @ 80
+ *   light_direct   vec4[4]       @ 144
+ *   light_pos      vec4[4]       @ 208
+ *   light_dir      vec4[4]       @ 272
+ *   point_attn     vec4[4]       @ 336
+ *   spot_attn      vec4[4]       @ 400
+ * ObjectParams (binding 2):
+ *   as2s          mat4x3[32]     @ 0      (64 B each)
+ *   o2v_array     mat4x3[128]    @ 2048   (64 B each)
  */
-typedef struct _SehleVkPerFrame {
-	float o2v_projection[16];
-	float o2v[16];
+typedef struct _SehleVkFrameParams {
 	float projection[16];
+	float r_projection[16];
 	float clip_plane[4];
+} SehleVkFrameParams;
+
+typedef struct _SehleVkLightParams {
+	float global_ambient[4];
+	float light_ambient[SEHLE_VK_MAX_LIGHTS][4];
+	float light_diffuse[SEHLE_VK_MAX_LIGHTS][4];
+	float light_direct[SEHLE_VK_MAX_LIGHTS][4];
+	float light_pos[SEHLE_VK_MAX_LIGHTS][4];
+	float light_dir[SEHLE_VK_MAX_LIGHTS][4];
+	float point_attn[SEHLE_VK_MAX_LIGHTS][4];
+	float spot_attn[SEHLE_VK_MAX_LIGHTS][4];
+} SehleVkLightParams;
+
+typedef struct _SehleVkObjectParams {
 	float as2s[SEHLE_VK_NUM_BONES][16];
 	float o2v_array[SEHLE_VK_MAX_INSTANCES][16];
-} SehleVkPerFrame;
+} SehleVkObjectParams;
 
-/* Create the shared descriptor set layout, pipeline layout and per-frame UBO
- * (buffer + memory + persistently mapped pointer + descriptor set). */
+/* Create the shared descriptor set layout, pipeline layout and the frame/light/
+ * object UBOs (buffers + memory + persistent mappings + descriptor set). */
 unsigned int sehle_vk_pipeline_layouts_create (SehleVkEngine *vk);
 void sehle_vk_pipeline_layouts_destroy (SehleVkEngine *vk);
 
-/* Mapped host pointer of the per-frame UBO (write then flush before submit). */
-float *sehle_vk_per_frame_mapped (SehleVkEngine *vk);
-const SehleVkPerFrame *sehle_vk_per_frame_data (SehleVkEngine *vk);
+/* Mapped host pointers (write then flush before submit). */
+float *sehle_vk_frame_mapped (SehleVkEngine *vk);
+float *sehle_vk_light_mapped (SehleVkEngine *vk);
+float *sehle_vk_object_mapped (SehleVkEngine *vk);
+
+/*
+ * Write the FrameParams UBO (binding 0) once per frame: clip-corrected
+ * projection, inverse-clip-corrected r_projection, and the view-space
+ * clip_plane.
+ */
+void sehle_vk_frame_write (SehleVkEngine *vk, const float *projection,
+	const float *r_projection, const float *clip_plane);
+
+/*
+ * Write the LightParams UBO (binding 1) from the render context's collected
+ * forward lights (global_ambient + up to SEHLE_VK_MAX_LIGHTS lights). Called
+ * once per frame from sehle_render_context_render.
+ */
+void sehle_vk_light_write (SehleVkEngine *vk, SehleRenderContext *ctx);
 
 /*
  * Return a cached VkPipeline for (program modules, render pass, flags, vertex
@@ -83,31 +126,51 @@ VkPipeline sehle_vk_pipeline_get (SehleVkEngine *vk, SehleProgram *prog,
  * Uniform addressing
  */
 
-/* Byte offsets (float offsets) into the per-frame UBO (PerFrame block in
- * per-frame.glsl). Keep in sync with the shader. */
-#define SEHLE_VK_PF_OFFSET_O2V_PROJECTION 0
-#define SEHLE_VK_PF_OFFSET_O2V 16
-#define SEHLE_VK_PF_OFFSET_PROJECTION 32
-#define SEHLE_VK_PF_OFFSET_CLIP_PLANE 48
-#define SEHLE_VK_PF_OFFSET_AS2S 52
-#define SEHLE_VK_PF_OFFSET_O2V_ARRAY 564
+/* Byte offsets into FrameParams (binding 0). Keep in sync with frame-params.glsl. */
+#define SEHLE_VK_FRAME_OFFSET_PROJECTION 0
+#define SEHLE_VK_FRAME_OFFSET_R_PROJECTION 64
+#define SEHLE_VK_FRAME_OFFSET_CLIP_PLANE 128
 
-/* Uniform kinds (resolved from the uniform name at set-time). The CLIP_CORRECT
- * flag is OR'd into `kind` for matrices that carry GL clip-space Y/Z (must be
- * remapped to Vulkan at upload: Y negate + Z [0,1]). */
+/* Byte offsets into LightParams (binding 1). Keep in sync with light-params.glsl. */
+#define SEHLE_VK_LIGHT_OFFSET_GLOBAL_AMBIENT 0
+#define SEHLE_VK_LIGHT_OFFSET_AMBIENT 16
+#define SEHLE_VK_LIGHT_OFFSET_DIFFUSE 80
+#define SEHLE_VK_LIGHT_OFFSET_DIRECT 144
+#define SEHLE_VK_LIGHT_OFFSET_POS 208
+#define SEHLE_VK_LIGHT_OFFSET_DIR 272
+#define SEHLE_VK_LIGHT_OFFSET_POINT_ATTN 336
+#define SEHLE_VK_LIGHT_OFFSET_SPOT_ATTN 400
+
+/* Byte offsets into the push-constant range. o2v_projection (mat4) @ 0,
+ * o2v (mat4x3) @ 64; material data follows at @ 128. */
+#define SEHLE_VK_PUSH_OFFSET_O2V_PROJECTION 0
+#define SEHLE_VK_PUSH_OFFSET_O2V 64
+#define SEHLE_VK_PUSH_OFFSET_MATERIAL 128
+
+/*
+ * Uniform storage tiers (resolved from the uniform name). Offsets are float
+ * offsets for UBO tiers (FRAME/LIGHT/OBJECT) and byte offsets for PUSH; SAMPLER
+ * stores the binding index.
+ */
 enum {
-	SEHLE_VK_UNIFORM_PER_FRAME = 0,
-	SEHLE_VK_UNIFORM_PUSH = 1,
-	SEHLE_VK_UNIFORM_SAMPLER = 2,
-	SEHLE_VK_UNIFORM_CLIP_CORRECT = 4
+	SEHLE_VK_UNIFORM_FRAME   = 0,
+	SEHLE_VK_UNIFORM_LIGHT   = 1,
+	SEHLE_VK_UNIFORM_OBJECT  = 2,
+	SEHLE_VK_UNIFORM_PUSH    = 3,
+	SEHLE_VK_UNIFORM_SAMPLER = 4,
+	/* Flags OR'd into the tier. */
+	SEHLE_VK_UNIFORM_CLIP_CORRECT = 8,  /* mat4: pre-multiply GL->Vulkan C      */
+	SEHLE_VK_UNIFORM_INV_CLIP     = 16  /* mat4: post-multiply inverse C^-1     */
 };
 
 /*
- * Resolve a uniform name to (kind, byte-offset). `offset` is a float offset for
- * PER_FRAME and a byte offset for PUSH / binding for SAMPLER. Returns 1 when the
- * name is known, 0 otherwise.
+ * Resolve a uniform (by name, in the context of `prog`) to (tier, byte offset).
+ * `components`/`stride` describe the std140 packing for array uniforms (e.g.
+ * light vec3[] groups use 3 components into a 4-float stride); both are in
+ * floats and default to (0,0) meaning "tight". Returns 1 when known.
  */
-unsigned int sehle_vk_uniform_resolve (const char *name, unsigned int *kind, unsigned int *offset);
+unsigned int sehle_vk_uniform_resolve (SehleProgram *prog, const char *name,
+	unsigned int *tier, unsigned int *offset, unsigned int *components, unsigned int *stride);
 
 #ifdef __cplusplus
 };

@@ -524,7 +524,7 @@ main(int argc, const char **argv)
         /* Re-bind context to ensure the synchronization with engine */
         sehle_render_context_bind(&ctx);
         /* Clear frame */
-        sehle_render_context_clear (&ctx, 1, 1, &EleaColor4fBlack);
+        sehle_render_context_begin_frame (&ctx, 1, 1, &EleaColor4fBlack);
         /* Display renderable */
         sehle_render_context_display_frame(&ctx, SEHLE_RENDERABLE_LIST_RENDERABLE_IMPLEMENTATION, &list.collection_inst.renderable_inst, 1, SEHLE_STAGE_FORWARD);
         /* Render everything that was submitted at display stage  */

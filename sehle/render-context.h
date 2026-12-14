@@ -178,7 +178,7 @@ void sehle_render_context_display_frame (SehleRenderContext *ctx, SehleRenderabl
 /* Applies render state first */
 void sehle_render_context_render (SehleRenderContext *ctx, unsigned int render_stage, unsigned int render_type, unsigned int mat_mask, unsigned int mat_val);
 /* All methods modify and apply render state first */
-void sehle_render_context_clear (SehleRenderContext* ctx, unsigned int depth, unsigned int color, const EleaColor4f *bg);
+void sehle_render_context_begin_frame (SehleRenderContext* ctx, unsigned int depth, unsigned int color, const EleaColor4f *bg);
 /* Stages SOLID and/or TRANSPARENT, render type DEPTH, color write disabled */
 void sehle_render_context_render_depth (SehleRenderContext *ctx, unsigned int solid, unsigned int transparent);
 /* Stage LIGHT, render types LIGHTMAP and STENCIL, additive blending, depth write disabled */

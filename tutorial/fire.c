@@ -606,7 +606,7 @@ main(int argc, const char **argv)
         sehle_render_context_bind(&ctx);
         /* Clear frame */
         EleaColor4f bg = {0.16f, 0.15f, 0.14f};
-        sehle_render_context_clear (&ctx, 1, 1, &bg);
+        sehle_render_context_begin_frame (&ctx, 1, 1, &bg);
         /* Display renderable */
         sehle_render_context_display_frame(&ctx, &fire_impl.rend_impl, &fire_inst.rend_inst, 1, SEHLE_STAGE_TRANSPARENT);
         /* Render everything that was submitted at display stage  */

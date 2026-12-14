@@ -326,3 +326,6 @@ sehle_vk_buffer_size (SehleVkBuffer *buf)
 {
 	return buf->size;
 }
+#if 0
+void sehle_vk_buffer_debug_count(void) {}
+#endif

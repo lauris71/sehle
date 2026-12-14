@@ -99,8 +99,12 @@ sehle_depth_program_get_reference (SehleEngine *engine, unsigned int flags, unsi
 	SehleProgram *prog = sehle_engine_get_program (engine, c, 1, 1, SEHLE_PROGRAM_DEPTH_NUM_UNIFORMS);
 	if (!sehle_resource_is_initialized (&prog->resource)) {
 		const char *uniforms[] = { "diffuse", "opacity", "color_sampler" };
-		sehle_program_add_shader (prog, depth_get_shader (engine, SEHLE_SHADER_VERTEX, flags, max_instances));
-		sehle_program_add_shader (prog, depth_get_shader (engine, SEHLE_SHADER_FRAGMENT, flags, max_instances));
+		SehleShader *vs = depth_get_shader (engine, SEHLE_SHADER_VERTEX, flags, max_instances);
+		SehleShader *fs = depth_get_shader (engine, SEHLE_SHADER_FRAGMENT, flags, max_instances);
+		sehle_program_add_shader (prog, vs);
+		sehle_program_add_shader (prog, fs);
+		az_object_unref ((AZObject *) vs);
+		az_object_unref ((AZObject *) fs);
 		sehle_program_set_uniform_names (prog, 0, SEHLE_NUM_UNIFORMS, (const unsigned char **) sehle_uniforms);
 		sehle_program_set_uniform_names (prog, SEHLE_NUM_UNIFORMS, SEHLE_PROGRAM_DEPTH_NUM_UNIFORMS - SEHLE_NUM_UNIFORMS, (const unsigned char **) uniforms);
 	}

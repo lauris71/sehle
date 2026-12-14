@@ -90,13 +90,20 @@ sehle_program_dns_get_reference (SehleEngine *engine, unsigned int flags, unsign
 		output);
 	SehleProgram *prog = sehle_engine_get_program (engine, c, 1, 3, SEHLE_PROGRAM_DNS_NUM_UNIFORMS);
 	if (!sehle_resource_is_initialized (&prog->resource)) {
-		sehle_program_add_shader (prog, dns_get_shader (engine, SEHLE_SHADER_VERTEX, flags, output));
-		sehle_program_add_shader (prog, dns_get_shader (engine, SEHLE_SHADER_FRAGMENT, flags, output));
+		SehleShader *vs = dns_get_shader (engine, SEHLE_SHADER_VERTEX, flags, output);
+		SehleShader *fs = dns_get_shader (engine, SEHLE_SHADER_FRAGMENT, flags, output);
+		sehle_program_add_shader (prog, vs);
+		sehle_program_add_shader (prog, fs);
+		/* The program's shader list now owns references; release ours. */
+		az_object_unref ((AZObject *) vs);
+		az_object_unref ((AZObject *) fs);
 #ifndef SEHLE_VULKAN
 		SehleShader *shader = sehle_shader_fetch_from_file (engine, "findTangentSpace.txt", SEHLE_SHADER_FRAGMENT);
 		sehle_program_add_shader (prog, shader);
+		az_object_unref ((AZObject *) shader);
 		shader = sehle_shader_fetch_from_file (engine, "encodeGBuffer.txt", SEHLE_SHADER_FRAGMENT);
 		sehle_program_add_shader (prog, shader);
+		az_object_unref ((AZObject *) shader);
 #endif
 		sehle_program_set_uniform_names (prog, 0, SEHLE_NUM_UNIFORMS, (const unsigned char **) sehle_uniforms);
 		sehle_program_set_uniform_names (prog, SEHLE_NUM_UNIFORMS, SEHLE_PROGRAM_DNS_NUM_UNIFORMS - SEHLE_NUM_UNIFORMS, (const unsigned char**) uniforms);
@@ -167,8 +174,12 @@ material_dns_bind (SehleMaterialImplementation *impl, SehleMaterialInstance *ins
 		material_dns_update_programs (&dns->material_inst, ctx->engine, dns->program_flags);
 	}
 
+	#ifndef SEHLE_VULKAN
+	/* Vulkan: clip_plane (FrameParams) is transformed + written per-frame by
+	 * sehle_render_context_render; the GL path writes it per-material here. */
 	EleaPlane3f clip_view;
 	elea_mat3x4f_transform_plane (&clip_view, &ctx->w2v, &ctx->clip_plane);
+#endif
 
 	unsigned int pidx = 0;
 	if (render_type == SEHLE_RENDER_DEPTH) {
@@ -185,7 +196,12 @@ material_dns_bind (SehleMaterialImplementation *impl, SehleMaterialInstance *ins
 	SehleProgram *prog = dns->material_inst.programs[pidx];
 	sehle_render_context_set_program (ctx, prog);
 
+#ifndef SEHLE_VULKAN
+	/* Vulkan: clip_plane (FrameParams) and light data (LightParams UBO) are
+	 * written once per frame by sehle_render_context_render; only per-material
+	 * data is written here. */
 	sehle_program_setUniform4fv (prog, SEHLE_UNIFORM_CLIP_PLANE, 1, clip_view.c);
+#endif
 
 	if (render_type == SEHLE_RENDER_DEPTH) {
 		sehle_material_instance_bind_texture (&dns->material_inst, ctx, pidx, SEHLE_MATERIAL_DNS_MAP_DIFFUSE, SEHLE_PROGRAM_DEPTH_COLOR_SAMPLER);
@@ -214,7 +230,9 @@ material_dns_bind (SehleMaterialImplementation *impl, SehleMaterialInstance *ins
 		} else {
 			sehle_program_setUniform1f (prog, SEHLE_PROGRAM_DNS_AMBIENT, 1.0f);
 		}
-		/* Light colors */
+#ifndef SEHLE_VULKAN
+		/* Light colors (per-frame in Vulkan; written into LightParams UBO by
+		 * sehle_render_context_render). */
 		sehle_program_setUniform3fv (prog, SEHLE_PROGRAM_DN_GLOBAL_AMBIENT, 1, ctx->global_ambient.c);
 		EleaVec3f light_colors[4];
 		memset (light_colors, 0, sizeof light_colors);
@@ -262,6 +280,7 @@ material_dns_bind (SehleMaterialImplementation *impl, SehleMaterialInstance *ins
 			spot_attenuation[3 * i + 2] = ctx->lights[i]->info.spot_attn[2];
 		}
 		sehle_program_setUniform3fv (prog, SEHLE_PROGRAM_DNS_SPOT_ATTENUATION, SEHLE_RENDER_CONTEXT_MAX_LIGHTS, spot_attenuation);
+#endif
 	}
 	if (render_type == SEHLE_RENDER_GBUFFER) {
 		if (dns->program_flags & SEHLE_PROGRAM_DNS_HAS_NORMAL) {
@@ -328,6 +347,7 @@ sehle_material_dns_new (SehleEngine *engine)
 void
 sehle_material_dns_delete (SehleMaterialDNS *dns)
 {
+	sehle_material_release (&dns->material_inst);
 	az_instance_finalize_by_type (dns, SEHLE_TYPE_MATERIAL_DNS);
 	free (dns);
 }

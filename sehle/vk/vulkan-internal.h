@@ -81,14 +81,21 @@ struct _SehleVkEngine {
 	VkDescriptorPool descriptor_pool;
 	VkCommandBuffer command_buffers[SEHLE_VK_MAX_FRAMES_IN_FLIGHT];
 
-	/* Shared uniform model (Phase 3): one descriptor set layout, one pipeline
-	 * layout, and the single per-frame UBO. */
+	/* Shared uniform model (Phase 3/4): one descriptor set layout, one pipeline
+	 * layout, and three persistent UBO buffers (frame/light/object), all bound
+	 * into a single shared descriptor set. */
 	VkDescriptorSetLayout descriptor_set_layout;
 	VkPipelineLayout pipeline_layout;
-	VkBuffer per_frame_buffer;
-	VkDeviceMemory per_frame_memory;
-	void *per_frame_mapped;
-	VkDescriptorSet per_frame_set;
+	VkBuffer frame_buffer;
+	VkDeviceMemory frame_memory;
+	void *frame_mapped;
+	VkBuffer light_buffer;
+	VkDeviceMemory light_memory;
+	void *light_mapped;
+	VkBuffer object_buffer;
+	VkDeviceMemory object_memory;
+	void *object_mapped;
+	VkDescriptorSet global_set;
 	SehleVkPipelineCache *pipeline_cache;
 	uint32_t push_constant_size;
 

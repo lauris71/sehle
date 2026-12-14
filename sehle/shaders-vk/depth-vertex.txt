@@ -11,7 +11,8 @@
 #define HAS_SKIN 0
 #endif
 
-#include "per-frame.glsl"
+#include "frame-params.glsl"
+#include "object-params.glsl"
 
 layout(location=0) in vec3 vertex;
 

@@ -13,6 +13,8 @@
 #include <sehle/vertex-array.h>
 #include <sehle/vertex-buffer.h>
 #include <sehle/render-state.h>
+#include <sehle/render-context.h>
+#include <sehle/light.h>
 
 #include <sehle/vk/vulkan-pipeline.h>
 #include <sehle/vk/vulkan-shader.h>
@@ -49,39 +51,97 @@ find_memory_type (SehleVkEngine *vk, uint32_t type_filter, VkMemoryPropertyFlags
 	return UINT32_MAX;
 }
 
-static void
-per_frame_buffer_destroy (SehleVkEngine *vk)
+/* Allocate a host-visible, persistently-mapped uniform buffer. */
+static unsigned int
+allocate_ubo (SehleVkEngine *vk, VkDeviceSize size, VkBuffer *buffer, VkDeviceMemory *memory, void **mapped)
 {
-	if (vk->per_frame_buffer != VK_NULL_HANDLE) vkDestroyBuffer (vk->device, vk->per_frame_buffer, NULL);
-	if (vk->per_frame_memory != VK_NULL_HANDLE) vkFreeMemory (vk->device, vk->per_frame_memory, NULL);
-	vk->per_frame_buffer = VK_NULL_HANDLE;
-	vk->per_frame_memory = VK_NULL_HANDLE;
-	vk->per_frame_mapped = NULL;
+	VkBufferCreateInfo buf_info;
+	memset (&buf_info, 0, sizeof (buf_info));
+	buf_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+	buf_info.size = size;
+	buf_info.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+	buf_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+	if (vkCreateBuffer (vk->device, &buf_info, NULL, buffer) != VK_SUCCESS) {
+		fprintf (stderr, "SehleVulkan: vkCreateBuffer (UBO) failed\n");
+		return 0;
+	}
+	VkMemoryRequirements reqs;
+	vkGetBufferMemoryRequirements (vk->device, *buffer, &reqs);
+	uint32_t idx = find_memory_type (vk, reqs.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+	if (idx == UINT32_MAX) {
+		fprintf (stderr, "SehleVulkan: no host-visible memory for UBO\n");
+		vkDestroyBuffer (vk->device, *buffer, NULL);
+		*buffer = VK_NULL_HANDLE;
+		return 0;
+	}
+	VkMemoryAllocateInfo alloc;
+	memset (&alloc, 0, sizeof (alloc));
+	alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+	alloc.allocationSize = reqs.size;
+	alloc.memoryTypeIndex = idx;
+	if (vkAllocateMemory (vk->device, &alloc, NULL, memory) != VK_SUCCESS) {
+		fprintf (stderr, "SehleVulkan: vkAllocateMemory (UBO) failed\n");
+		vkDestroyBuffer (vk->device, *buffer, NULL);
+		*buffer = VK_NULL_HANDLE;
+		return 0;
+	}
+	vkBindBufferMemory (vk->device, *buffer, *memory, 0);
+	if (vkMapMemory (vk->device, *memory, 0, size, 0, mapped) != VK_SUCCESS) {
+		fprintf (stderr, "SehleVulkan: vkMapMemory (UBO) failed\n");
+		vkFreeMemory (vk->device, *memory, NULL);
+		vkDestroyBuffer (vk->device, *buffer, NULL);
+		*buffer = VK_NULL_HANDLE;
+		*memory = VK_NULL_HANDLE;
+		return 0;
+	}
+	return 1;
+}
+
+static void
+destroy_ubo (SehleVkEngine *vk, VkBuffer *buffer, VkDeviceMemory *memory, void **mapped)
+{
+	if (*buffer != VK_NULL_HANDLE) vkDestroyBuffer (vk->device, *buffer, NULL);
+	if (*memory != VK_NULL_HANDLE) vkFreeMemory (vk->device, *memory, NULL);
+	*buffer = VK_NULL_HANDLE;
+	*memory = VK_NULL_HANDLE;
+	*mapped = NULL;
 }
 
 unsigned int
 sehle_vk_pipeline_layouts_create (SehleVkEngine *vk)
 {
-	/* Descriptor set layout: binding 0 = per-frame UBO, bindings 1..N = samplers. */
-	VkDescriptorSetLayoutBinding bindings[1 + SEHLE_VK_NUM_SAMPLER_BINDINGS];
+	/* Descriptor set layout: bindings 0..2 = frame/light/object UBOs,
+	 * bindings 3..(3+N-1) = samplers. */
+	VkDescriptorSetLayoutBinding bindings[3 + SEHLE_VK_NUM_SAMPLER_BINDINGS];
 	memset (bindings, 0, sizeof (bindings));
 
-	bindings[0].binding = 0;
+	bindings[0].binding = SEHLE_VK_BINDING_FRAME;
 	bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 	bindings[0].descriptorCount = 1;
 	bindings[0].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
-	for (uint32_t i = 1; i <= SEHLE_VK_NUM_SAMPLER_BINDINGS; i++) {
-		bindings[i].binding = i;
-		bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-		bindings[i].descriptorCount = 1;
-		bindings[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+	bindings[1].binding = SEHLE_VK_BINDING_LIGHT;
+	bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+	bindings[1].descriptorCount = 1;
+	bindings[1].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+
+	bindings[2].binding = SEHLE_VK_BINDING_OBJECT;
+	bindings[2].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+	bindings[2].descriptorCount = 1;
+	bindings[2].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+
+	for (uint32_t i = 0; i < SEHLE_VK_NUM_SAMPLER_BINDINGS; i++) {
+		bindings[3 + i].binding = 3 + i;
+		bindings[3 + i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+		bindings[3 + i].descriptorCount = 1;
+		bindings[3 + i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
 	}
 
 	VkDescriptorSetLayoutCreateInfo set_info;
 	memset (&set_info, 0, sizeof (set_info));
 	set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-	set_info.bindingCount = 1 + SEHLE_VK_NUM_SAMPLER_BINDINGS;
+	set_info.bindingCount = 3 + SEHLE_VK_NUM_SAMPLER_BINDINGS;
 	set_info.pBindings = bindings;
 
 	if (vkCreateDescriptorSetLayout (vk->device, &set_info, NULL, &vk->descriptor_set_layout) != VK_SUCCESS) {
@@ -92,12 +152,9 @@ sehle_vk_pipeline_layouts_create (SehleVkEngine *vk)
 	VkPushConstantRange push_range;
 	push_range.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 	push_range.offset = 0;
-	/* Use the device's max push-constant size (128 bytes guaranteed min).
-	 * Material data that needs more (the deferred FORWARD light block) is
-	 * deferred to Phase 6. */
 	uint32_t max_push = vk->device_properties.limits.maxPushConstantsSize;
 	if (max_push > SEHLE_VK_PUSH_CONSTANT_SIZE) max_push = SEHLE_VK_PUSH_CONSTANT_SIZE;
-	if (max_push < 128) max_push = 128;
+	if (max_push < SEHLE_VK_PUSH_OFFSET_MATERIAL) max_push = SEHLE_VK_PUSH_OFFSET_MATERIAL;
 	push_range.size = max_push;
 	vk->push_constant_size = max_push;
 
@@ -114,73 +171,48 @@ sehle_vk_pipeline_layouts_create (SehleVkEngine *vk)
 		return 0;
 	}
 
-	/* Per-frame UBO (host-visible, persistent). */
-	VkBufferCreateInfo buf_info;
-	memset (&buf_info, 0, sizeof (buf_info));
-	buf_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-	buf_info.size = sizeof (SehleVkPerFrame);
-	buf_info.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
-	buf_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+	/* Three persistent UBO buffers. */
+	if (!allocate_ubo (vk, sizeof (SehleVkFrameParams), &vk->frame_buffer, &vk->frame_memory, &vk->frame_mapped)) return 0;
+	if (!allocate_ubo (vk, sizeof (SehleVkLightParams), &vk->light_buffer, &vk->light_memory, &vk->light_mapped)) return 0;
+	if (!allocate_ubo (vk, sizeof (SehleVkObjectParams), &vk->object_buffer, &vk->object_memory, &vk->object_mapped)) return 0;
 
-	if (vkCreateBuffer (vk->device, &buf_info, NULL, &vk->per_frame_buffer) != VK_SUCCESS) {
-		fprintf (stderr, "SehleVulkan: vkCreateBuffer (per-frame) failed\n");
-		return 0;
-	}
-
-	VkMemoryRequirements reqs;
-	vkGetBufferMemoryRequirements (vk->device, vk->per_frame_buffer, &reqs);
-	uint32_t idx = find_memory_type (vk, reqs.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-	if (idx == UINT32_MAX) {
-		fprintf (stderr, "SehleVulkan: no host-visible memory for per-frame UBO\n");
-		per_frame_buffer_destroy (vk);
-		return 0;
-	}
-
-	VkMemoryAllocateInfo alloc_info;
-	memset (&alloc_info, 0, sizeof (alloc_info));
-	alloc_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-	alloc_info.allocationSize = reqs.size;
-	alloc_info.memoryTypeIndex = idx;
-	if (vkAllocateMemory (vk->device, &alloc_info, NULL, &vk->per_frame_memory) != VK_SUCCESS) {
-		fprintf (stderr, "SehleVulkan: vkAllocateMemory (per-frame) failed\n");
-		per_frame_buffer_destroy (vk);
-		return 0;
-	}
-	vkBindBufferMemory (vk->device, vk->per_frame_buffer, vk->per_frame_memory, 0);
-	if (vkMapMemory (vk->device, vk->per_frame_memory, 0, sizeof (SehleVkPerFrame), 0, &vk->per_frame_mapped) != VK_SUCCESS) {
-		fprintf (stderr, "SehleVulkan: vkMapMemory (per-frame) failed\n");
-		per_frame_buffer_destroy (vk);
-		return 0;
-	}
-
-	/* Allocate the shared descriptor set and bind the UBO. */
+	/* Allocate a single shared descriptor set and bind the three UBOs. */
 	VkDescriptorSetAllocateInfo set_alloc;
 	memset (&set_alloc, 0, sizeof (set_alloc));
 	set_alloc.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
 	set_alloc.descriptorPool = vk->descriptor_pool;
 	set_alloc.descriptorSetCount = 1;
 	set_alloc.pSetLayouts = &vk->descriptor_set_layout;
-	if (vkAllocateDescriptorSets (vk->device, &set_alloc, &vk->per_frame_set) != VK_SUCCESS) {
-		fprintf (stderr, "SehleVulkan: vkAllocateDescriptorSets (per-frame) failed\n");
-		per_frame_buffer_destroy (vk);
+	if (vkAllocateDescriptorSets (vk->device, &set_alloc, &vk->global_set) != VK_SUCCESS) {
+		fprintf (stderr, "SehleVulkan: vkAllocateDescriptorSets (global) failed\n");
 		return 0;
 	}
 
-	VkDescriptorBufferInfo buf_binding;
-	buf_binding.buffer = vk->per_frame_buffer;
-	buf_binding.offset = 0;
-	buf_binding.range = sizeof (SehleVkPerFrame);
+	VkDescriptorBufferInfo frame_info = { vk->frame_buffer, 0, sizeof (SehleVkFrameParams) };
+	VkDescriptorBufferInfo light_info = { vk->light_buffer, 0, sizeof (SehleVkLightParams) };
+	VkDescriptorBufferInfo object_info = { vk->object_buffer, 0, sizeof (SehleVkObjectParams) };
 
-	VkWriteDescriptorSet write;
-	memset (&write, 0, sizeof (write));
-	write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-	write.dstSet = vk->per_frame_set;
-	write.dstBinding = 0;
-	write.dstArrayElement = 0;
-	write.descriptorCount = 1;
-	write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-	write.pBufferInfo = &buf_binding;
-	vkUpdateDescriptorSets (vk->device, 1, &write, 0, NULL);
+	VkWriteDescriptorSet writes[3];
+	memset (writes, 0, sizeof (writes));
+	writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+	writes[0].dstSet = vk->global_set;
+	writes[0].dstBinding = SEHLE_VK_BINDING_FRAME;
+	writes[0].descriptorCount = 1;
+	writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+	writes[0].pBufferInfo = &frame_info;
+	writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+	writes[1].dstSet = vk->global_set;
+	writes[1].dstBinding = SEHLE_VK_BINDING_LIGHT;
+	writes[1].descriptorCount = 1;
+	writes[1].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+	writes[1].pBufferInfo = &light_info;
+	writes[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+	writes[2].dstSet = vk->global_set;
+	writes[2].dstBinding = SEHLE_VK_BINDING_OBJECT;
+	writes[2].descriptorCount = 1;
+	writes[2].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+	writes[2].pBufferInfo = &object_info;
+	vkUpdateDescriptorSets (vk->device, 3, writes, 0, NULL);
 
 	vk->pipeline_cache = (SehleVkPipelineCache *) calloc (1, sizeof (SehleVkPipelineCache));
 	return 1;
@@ -197,11 +229,13 @@ sehle_vk_pipeline_layouts_destroy (SehleVkEngine *vk)
 		free (vk->pipeline_cache);
 		vk->pipeline_cache = NULL;
 	}
-	if (vk->per_frame_set != VK_NULL_HANDLE) {
-		vkFreeDescriptorSets (vk->device, vk->descriptor_pool, 1, &vk->per_frame_set);
-		vk->per_frame_set = VK_NULL_HANDLE;
+	if (vk->global_set != VK_NULL_HANDLE) {
+		vkFreeDescriptorSets (vk->device, vk->descriptor_pool, 1, &vk->global_set);
+		vk->global_set = VK_NULL_HANDLE;
 	}
-	per_frame_buffer_destroy (vk);
+	destroy_ubo (vk, &vk->object_buffer, &vk->object_memory, &vk->object_mapped);
+	destroy_ubo (vk, &vk->light_buffer, &vk->light_memory, &vk->light_mapped);
+	destroy_ubo (vk, &vk->frame_buffer, &vk->frame_memory, &vk->frame_mapped);
 	if (vk->pipeline_layout != VK_NULL_HANDLE) {
 		vkDestroyPipelineLayout (vk->device, vk->pipeline_layout, NULL);
 		vk->pipeline_layout = VK_NULL_HANDLE;
@@ -213,15 +247,103 @@ sehle_vk_pipeline_layouts_destroy (SehleVkEngine *vk)
 }
 
 float *
-sehle_vk_per_frame_mapped (SehleVkEngine *vk)
+sehle_vk_frame_mapped (SehleVkEngine *vk)
 {
-	return (float *) vk->per_frame_mapped;
+	return (float *) vk->frame_mapped;
 }
 
-const SehleVkPerFrame *
-sehle_vk_per_frame_data (SehleVkEngine *vk)
+float *
+sehle_vk_light_mapped (SehleVkEngine *vk)
 {
-	return (const SehleVkPerFrame *) vk->per_frame_mapped;
+	return (float *) vk->light_mapped;
+}
+
+float *
+sehle_vk_object_mapped (SehleVkEngine *vk)
+{
+	return (float *) vk->object_mapped;
+}
+
+/* Local clip-correction helpers (shared with the panic-free frame writer). */
+static void
+clip_correct_mat4_f (float out[16], const float in[16])
+{
+	for (int j = 0; j < 4; j++) {
+		out[4*j + 0] =  in[4*j + 0];
+		out[4*j + 1] = -in[4*j + 1];
+		out[4*j + 2] =  0.5f * in[4*j + 2] + 0.5f * in[4*j + 3];
+		out[4*j + 3] =  in[4*j + 3];
+	}
+}
+
+static void
+inv_clip_correct_mat4_f (float out[16], const float in[16])
+{
+	out[0] = in[0];
+	out[1] = in[1];
+	out[2] = in[2];
+	out[3] = in[3];
+	out[4] = -in[4];
+	out[5] = -in[5];
+	out[6] = -in[6];
+	out[7] = -in[7];
+	out[8] = 2.0f * in[8];
+	out[9] = 2.0f * in[9];
+	out[10] = 2.0f * in[10];
+	out[11] = 2.0f * in[11];
+	out[12] = in[12] - in[8];
+	out[13] = in[13] - in[9];
+	out[14] = in[14] - in[10];
+	out[15] = in[15] - in[11];
+}
+
+void
+sehle_vk_frame_write (SehleVkEngine *vk, const float *projection,
+	const float *r_projection, const float *clip_plane)
+{
+	if (!vk || !vk->frame_mapped) return;
+	SehleVkFrameParams *params = (SehleVkFrameParams *) vk->frame_mapped;
+	clip_correct_mat4_f (params->projection, projection);
+	inv_clip_correct_mat4_f (params->r_projection, r_projection);
+	memcpy (params->clip_plane, clip_plane, 4 * sizeof (float));
+}
+
+void
+sehle_vk_light_write (SehleVkEngine *vk, SehleRenderContext *ctx)
+{
+	if (!vk || !vk->light_mapped || !ctx) return;
+	SehleVkLightParams *params = (SehleVkLightParams *) vk->light_mapped;
+	memset (params, 0, sizeof (SehleVkLightParams));
+
+	params->global_ambient[0] = ctx->global_ambient.r;
+	params->global_ambient[1] = ctx->global_ambient.g;
+	params->global_ambient[2] = ctx->global_ambient.b;
+
+	unsigned int n = ctx->numlights;
+	if (n > SEHLE_VK_MAX_LIGHTS) n = SEHLE_VK_MAX_LIGHTS;
+	for (unsigned int i = 0; i < n; i++) {
+		SehleLightInstance *light = ctx->lights[i];
+		float *ambient = params->light_ambient[i];
+		float *diffuse = params->light_diffuse[i];
+		float *direct = params->light_direct[i];
+		float *pos = params->light_pos[i];
+		float *dir = params->light_dir[i];
+		float *pattn = params->point_attn[i];
+		float *sattn = params->spot_attn[i];
+
+		ambient[0] = light->ambient.r; ambient[1] = light->ambient.g; ambient[2] = light->ambient.b;
+		diffuse[0] = light->diffuse.r; diffuse[1] = light->diffuse.g; diffuse[2] = light->diffuse.b;
+		direct[0] = light->direct.r; direct[1] = light->direct.g; direct[2] = light->direct.b;
+		pos[0] = light->info.pos.x; pos[1] = light->info.pos.y; pos[2] = light->info.pos.z; pos[3] = light->info.pos.w;
+		/* Light direction: l2w Z column -> eye space, negated. */
+		EleaVec3f t, ld;
+		elea_mat3x4f_get_col_vec (&t, &light->l2w, 2);
+		elea_mat3x4f_transform_vec3 (&ld, &ctx->w2v, &t);
+		ld = elea_vec3f_inv (ld);
+		dir[0] = ld.x; dir[1] = ld.y; dir[2] = ld.z;
+		pattn[0] = light->info.point_attn[0]; pattn[1] = light->info.point_attn[1];
+		sattn[0] = light->info.spot_attn[0]; sattn[1] = light->info.spot_attn[1]; sattn[2] = light->info.spot_attn[2];
+	}
 }
 
 /* ---------------------------------------------------------------------------
@@ -487,40 +609,72 @@ sehle_vk_pipeline_get (SehleVkEngine *vk, SehleProgram *prog,
 	memcpy (e->attributes, attributes, n_attributes * sizeof (VkVertexInputAttributeDescription));
 	return pipeline;
 }
-unsigned int
-sehle_vk_uniform_resolve (const char *name, unsigned int *kind, unsigned int *offset)
+static unsigned int
+program_family (SehleProgram *prog)
 {
-	static const struct {
-		const char *name;
-		unsigned int kind;
-		unsigned int offset;
-	} table[] = {
-		/* Per-frame UBO (float offsets). o2v_projection and projection carry GL
-		 * clip-space Y/Z and must be remapped to Vulkan at upload. */
-		{ "o2v_projection", SEHLE_VK_UNIFORM_PER_FRAME | SEHLE_VK_UNIFORM_CLIP_CORRECT, SEHLE_VK_PF_OFFSET_O2V_PROJECTION },
-		{ "o2v",            SEHLE_VK_UNIFORM_PER_FRAME, SEHLE_VK_PF_OFFSET_O2V },
-		{ "projection",     SEHLE_VK_UNIFORM_PER_FRAME | SEHLE_VK_UNIFORM_CLIP_CORRECT, SEHLE_VK_PF_OFFSET_PROJECTION },
-		{ "clip_plane",     SEHLE_VK_UNIFORM_PER_FRAME, SEHLE_VK_PF_OFFSET_CLIP_PLANE },
-		{ "as2s",           SEHLE_VK_UNIFORM_PER_FRAME, SEHLE_VK_PF_OFFSET_AS2S },
-		/* Material push constants (byte offsets; control variant, std430). */
-		{ "diffuse",        SEHLE_VK_UNIFORM_PUSH, 0 },
-		{ "opacity",        SEHLE_VK_UNIFORM_PUSH, 16 },
-		{ "ambient",        SEHLE_VK_UNIFORM_PUSH, 32 },
-		{ "light_direction", SEHLE_VK_UNIFORM_PUSH, 48 },
-		{ "light_color",    SEHLE_VK_UNIFORM_PUSH, 112 },
-		/* Samplers (binding indices). */
-		{ "colorSampler",   SEHLE_VK_UNIFORM_SAMPLER, 1 },
-		{ "normalSampler",  SEHLE_VK_UNIFORM_SAMPLER, 2 },
-		{ "specularSampler", SEHLE_VK_UNIFORM_SAMPLER, 3 },
-		{ "ambientSampler", SEHLE_VK_UNIFORM_SAMPLER, 4 },
-	};
+	const char *id = prog->resource.id ? (const char *) prog->resource.id : "";
+	if (strstr (id, "Sehle::DNSProgram")) return 1;
+	if (strstr (id, "Sehle::ControlProgram")) return 2;
+	if (strstr (id, "Sehle::DepthProgram")) return 3;
+	return 0;
+}
 
-	for (unsigned int i = 0; i < sizeof (table) / sizeof (table[0]); i++) {
-		if (name && strcmp (name, table[i].name) == 0) {
-			*kind = table[i].kind;
-			*offset = table[i].offset;
-			return 1;
-		}
+unsigned int
+sehle_vk_uniform_resolve (SehleProgram *prog, const char *name, unsigned int *tier,
+	unsigned int *offset, unsigned int *components, unsigned int *stride)
+{
+	unsigned int family = program_family (prog);
+	if (components) *components = 0;
+	if (stride) *stride = 0;
+
+	if (!name) return 0;
+
+	/* Samplers. */
+	if (!strcmp (name, "colorSampler") || !strcmp (name, "color_sampler")) {
+		*tier = SEHLE_VK_UNIFORM_SAMPLER; *offset = SEHLE_VK_BINDING_SAMPLER_BASE; return 1;
 	}
+	if (!strcmp (name, "normalSampler")) { *tier = SEHLE_VK_UNIFORM_SAMPLER; *offset = SEHLE_VK_BINDING_SAMPLER_BASE + 1; return 1; }
+	if (!strcmp (name, "specularSampler")) { *tier = SEHLE_VK_UNIFORM_SAMPLER; *offset = SEHLE_VK_BINDING_SAMPLER_BASE + 2; return 1; }
+	if (!strcmp (name, "ambientSampler")) { *tier = SEHLE_VK_UNIFORM_SAMPLER; *offset = SEHLE_VK_BINDING_SAMPLER_BASE + 3; return 1; }
+
+	/* Per-object push transforms. */
+	if (!strcmp (name, "o2v_projection")) { *tier = SEHLE_VK_UNIFORM_PUSH | SEHLE_VK_UNIFORM_CLIP_CORRECT; *offset = SEHLE_VK_PUSH_OFFSET_O2V_PROJECTION; return 1; }
+	if (!strcmp (name, "o2v")) { *tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_PUSH_OFFSET_O2V; return 1; }
+
+	/* Per-frame UBO. */
+	if (!strcmp (name, "projection")) { *tier = SEHLE_VK_UNIFORM_FRAME | SEHLE_VK_UNIFORM_CLIP_CORRECT; *offset = SEHLE_VK_FRAME_OFFSET_PROJECTION; return 1; }
+	if (!strcmp (name, "r_projection")) { *tier = SEHLE_VK_UNIFORM_FRAME | SEHLE_VK_UNIFORM_INV_CLIP; *offset = SEHLE_VK_FRAME_OFFSET_R_PROJECTION; return 1; }
+	if (!strcmp (name, "clip_plane")) { *tier = SEHLE_VK_UNIFORM_FRAME; *offset = SEHLE_VK_FRAME_OFFSET_CLIP_PLANE; return 1; }
+
+	/* Per-object dynamic UBO (reserved; not written by the writer yet). */
+	if (!strcmp (name, "as2s")) { *tier = SEHLE_VK_UNIFORM_OBJECT; *offset = 0; return 1; }
+	if (!strcmp (name, "o2v_array")) { *tier = SEHLE_VK_UNIFORM_OBJECT; *offset = SEHLE_VK_NUM_BONES * 64; return 1; }
+
+	/* Per-frame light UBO. */
+	if (!strcmp (name, "global_ambient")) { *tier = SEHLE_VK_UNIFORM_LIGHT; *offset = SEHLE_VK_LIGHT_OFFSET_GLOBAL_AMBIENT; *components = 3; *stride = 4; return 1; }
+	if (!strcmp (name, "light_ambient")) { *tier = SEHLE_VK_UNIFORM_LIGHT; *offset = SEHLE_VK_LIGHT_OFFSET_AMBIENT; *components = 3; *stride = 4; return 1; }
+	if (!strcmp (name, "light_diffuse")) { *tier = SEHLE_VK_UNIFORM_LIGHT; *offset = SEHLE_VK_LIGHT_OFFSET_DIFFUSE; *components = 3; *stride = 4; return 1; }
+	if (!strcmp (name, "light_direct")) { *tier = SEHLE_VK_UNIFORM_LIGHT; *offset = SEHLE_VK_LIGHT_OFFSET_DIRECT; *components = 3; *stride = 4; return 1; }
+	if (!strcmp (name, "light_pos")) { *tier = SEHLE_VK_UNIFORM_LIGHT; *offset = SEHLE_VK_LIGHT_OFFSET_POS; *components = 4; *stride = 4; return 1; }
+	if (!strcmp (name, "light_dir")) { *tier = SEHLE_VK_UNIFORM_LIGHT; *offset = SEHLE_VK_LIGHT_OFFSET_DIR; *components = 3; *stride = 4; return 1; }
+	if (!strcmp (name, "point_attn")) { *tier = SEHLE_VK_UNIFORM_LIGHT; *offset = SEHLE_VK_LIGHT_OFFSET_POINT_ATTN; *components = 2; *stride = 4; return 1; }
+	if (!strcmp (name, "spot_attn")) { *tier = SEHLE_VK_UNIFORM_LIGHT; *offset = SEHLE_VK_LIGHT_OFFSET_SPOT_ATTN; *components = 3; *stride = 4; return 1; }
+
+	/* Material push constants. */
+	if (!strcmp (name, "diffuse")) { *tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_PUSH_OFFSET_MATERIAL + 0; *components = 4; *stride = 4; return 1; }
+	if (!strcmp (name, "opacity")) { *tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_PUSH_OFFSET_MATERIAL + 16; *components = 1; *stride = 1; return 1; }
+	if (!strcmp (name, "specular")) { *tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_PUSH_OFFSET_MATERIAL + 32; *components = 4; *stride = 4; return 1; }
+	if (!strcmp (name, "shininess")) { *tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_PUSH_OFFSET_MATERIAL + 16; *components = 1; *stride = 1; return 1; }
+	if (!strcmp (name, "ambient")) {
+		if (family == 2) { /* Control: vec4 ambient (simple lighting). */
+			*tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_PUSH_OFFSET_MATERIAL + 32; *components = 4; *stride = 4;
+		} else { /* DNS: scalar ambient factor. */
+			*tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_PUSH_OFFSET_MATERIAL + 48; *components = 1; *stride = 1;
+		}
+		return 1;
+	}
+	if (!strcmp (name, "light_direction")) { *tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_PUSH_OFFSET_MATERIAL + 48; *components = 3; *stride = 4; return 1; }
+	if (!strcmp (name, "light_color")) { *tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_PUSH_OFFSET_MATERIAL + 112; *components = 4; *stride = 4; return 1; }
+
 	return 0;
 }

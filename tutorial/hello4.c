@@ -605,7 +605,7 @@ main(int argc, const char **argv)
         sehle_render_context_set_target (&ctx, (SehleRenderTarget *) tgt_gbuf);
         sehle_render_context_set_viewport (&ctx, 0, 0, width, height);
         /* Clear everything */
-        sehle_render_context_clear (&ctx, 1, 1, &EleaColor4fBlack);
+        sehle_render_context_begin_frame (&ctx, 1, 1, &EleaColor4fBlack);
         /* Opaque layer objects to GBuffer */
         sehle_render_context_display_frame (&ctx, SEHLE_RENDERABLE_LIST_RENDERABLE_IMPLEMENTATION, &list.collection_inst.renderable_inst,
             1, SEHLE_STAGE_SOLID);
@@ -620,7 +620,7 @@ main(int argc, const char **argv)
         sehle_render_context_bind(&ctx);
         /* Clear colors, keep depth */
         EleaColor4f bg = elea_color4f_div(EleaColor4fBlack, 4);
-        sehle_render_context_clear (&ctx, 0, 1, &bg);
+        sehle_render_context_begin_frame (&ctx, 0, 1, &bg);
 #if 0
         sehle_render_context_display_frame (&ctx, SEHLE_RENDERABLE_LIST_RENDERABLE_IMPLEMENTATION, &list.collection_inst.renderable_inst,
             1, SEHLE_STAGE_FORWARD);
@@ -654,7 +654,7 @@ main(int argc, const char **argv)
 #if 1
         sehle_render_context_set_target (&ctx, tgt_viewport);
         sehle_render_context_set_viewport (&ctx, 0, 0, width, height);
-        //sehle_render_context_clear (&ctx, 1, 1, &EleaColor4fRed);
+        //sehle_render_context_begin_frame (&ctx, 1, 1, &EleaColor4fRed);
 		sehle_render_context_set_program (&ctx, prog_overlay);
 		ctx.render_state.flags = SEHLE_RENDER_STATE_DEFAULT;
 		sehle_render_flags_clear (&ctx.render_state.flags, SEHLE_DEPTH_TEST | SEHLE_DEPTH_WRITE);

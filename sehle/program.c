@@ -269,39 +269,58 @@ sehle_program_get_uniform_location (SehleProgram *prog, unsigned int uniform)
 #include <sehle/vk/vulkan-pipeline.h>
 
 /*
- * Vulkan uniform write: resolves the uniform name to (kind, offset) and writes
- * into the per-frame UBO (PER_FRAME) or the engine's push-constant staging
- * buffer (PUSH). Samplers are bound via descriptor sets, not here.
+ * Vulkan uniform write (frequency-tiered). Resolves the uniform name to
+ * (tier, byte offset, components, stride) and writes into the frame/light/
+ * object UBO or the push-constant staging buffer. Samplers go to descriptors.
  */
+
+static float *
+vk_uniform_dest (SehleVkEngine *vk, unsigned int tier, unsigned int offset)
+{
+	switch (tier & 7) {
+	case SEHLE_VK_UNIFORM_FRAME: return (float *) ((char *) vk->frame_mapped + offset);
+	case SEHLE_VK_UNIFORM_LIGHT: return (float *) ((char *) vk->light_mapped + offset);
+	case SEHLE_VK_UNIFORM_OBJECT: return (float *) ((char *) vk->object_mapped + offset);
+	case SEHLE_VK_UNIFORM_PUSH: return (float *) ((char *) vk->push_constants + offset);
+	default: return NULL;
+	}
+}
+
+/* Write `n_values` floats into an std140/std430 slot described by components/
+ * stride (floats). 0 components/stride means "tight copy". */
+static void
+vk_uniform_write (SehleVkEngine *vk, unsigned int tier, unsigned int offset,
+	unsigned int n_values, const float *values, unsigned int components, unsigned int stride)
+{
+	float *dst = vk_uniform_dest (vk, tier, offset);
+	if (!dst || !values || !n_values) return;
+	if (!components) { components = n_values; stride = n_values; }
+	unsigned int n_elems = n_values / components;
+	for (unsigned int e = 0; e < n_elems; e++) {
+		memcpy (dst + e * stride, values + e * components, components * sizeof (float));
+	}
+}
+
 static void
 program_set_uniform_float_data_vk (SehleProgram *prog, unsigned int uniform, unsigned int n_values, const float *values)
 {
 	SehleEngine *engine = prog->resource.engine;
-	if (!engine || !engine->vk || !engine->vk->per_frame_mapped) return;
+	if (!engine || !engine->vk) return;
 	if (uniform >= prog->n_uniforms) return;
 	const char *name = (const char *) prog->uniforms[uniform].name;
 	if (!name) return;
-	unsigned int kind, offset;
-	if (!sehle_vk_uniform_resolve (name, &kind, &offset)) return;
-	SehleVkEngine *vk = engine->vk;
-	unsigned int base_kind = kind & 3;
-	if (base_kind == SEHLE_VK_UNIFORM_PER_FRAME) {
-		memcpy ((float *) vk->per_frame_mapped + offset, values, n_values * sizeof (float));
-	} else if (base_kind == SEHLE_VK_UNIFORM_PUSH) {
-		memcpy (vk->push_constants + offset, values, n_values * sizeof (float));
-		unsigned int end = offset + n_values * sizeof (float);
-		if (end > vk->push_size) vk->push_size = end;
+	unsigned int tier, offset, components, stride;
+	if (!sehle_vk_uniform_resolve (prog, name, &tier, &offset, &components, &stride)) return;
+	vk_uniform_write (engine->vk, tier, offset, n_values, values, components, stride);
+	if ((tier & 7) == SEHLE_VK_UNIFORM_PUSH) {
+		unsigned int end = offset + (n_values / (components ? components : 1)) * (stride ? stride : (components ? components : n_values)) * sizeof (float);
+		if (end > engine->vk->push_size) engine->vk->push_size = end;
 	}
 }
 
 /*
  * Convert a GL clip-space mat4 (column-major, 16 floats) into a Vulkan clip
- * matrix: C = diag(1, -1, 0.5, 0.5 offset). This is the Y-flip (GL bottom-up
- * NDC -> Vulkan top-down NDC) plus the Z remap ([-1,1] -> [0,1]). Per-column:
- *   out[4j+0] =  in[4j+0]
- *   out[4j+1] = -in[4j+1]
- *   out[4j+2] =  0.5*in[4j+2] + 0.5*in[4j+3]
- *   out[4j+3] =  in[4j+3]
+ * matrix: C = diag(1, -1, 0.5, 0.5 offset). This is the Y-flip plus the Z remap.
  */
 static void
 clip_correct_mat4 (float out[16], const float in[16])
@@ -314,29 +333,97 @@ clip_correct_mat4 (float out[16], const float in[16])
 	}
 }
 
-/* Matrix4 write: applies clip correction for clip-space projection uniforms. */
+/* Inverse clip correction: r_proj_vk = r_proj_gl * C^-1 (post-multiply).
+ * C^-1 columns: (1,0,0,0), (0,-1,0,0), (0,0,2,0), (0,0,-1,1). */
+static void
+inv_clip_correct_mat4 (float out[16], const float in[16])
+{
+	for (int j = 0; j < 4; j++) {
+		out[4*j + 0] = in[4*j + 0];
+		out[4*j + 1] = in[4*j + 1];
+		out[4*j + 2] = in[4*j + 2];
+		out[4*j + 3] = in[4*j + 3];
+	}
+	/* Post-multiply by C^-1:
+	 *   col0 = col0, col1 = -col1, col2 = 2*col2, col3 = col3 - col2 */
+	out[0] = in[0];
+	out[1] = in[1];
+	out[2] = in[2];
+	out[3] = in[3];
+	out[4] = -in[4];
+	out[5] = -in[5];
+	out[6] = -in[6];
+	out[7] = -in[7];
+	out[8] = 2.0f * in[8];
+	out[9] = 2.0f * in[9];
+	out[10] = 2.0f * in[10];
+	out[11] = 2.0f * in[11];
+	out[12] = in[12] - in[8];
+	out[13] = in[13] - in[9];
+	out[14] = in[14] - in[10];
+	out[15] = in[15] - in[11];
+}
+
+/* mat4 write: applies CLIP_CORRECT or INV_CLIP based on the resolved flags. */
 static void
 program_set_uniform_matrix4_vk (SehleProgram *prog, unsigned int uniform, unsigned int n_values, const float *values)
 {
 	SehleEngine *engine = prog->resource.engine;
-	if (!engine || !engine->vk || !engine->vk->per_frame_mapped) return;
+	if (!engine || !engine->vk) return;
 	if (uniform >= prog->n_uniforms) return;
 	const char *name = (const char *) prog->uniforms[uniform].name;
 	if (!name) return;
-	unsigned int kind, offset;
-	if (!sehle_vk_uniform_resolve (name, &kind, &offset)) return;
-	SehleVkEngine *vk = engine->vk;
-	unsigned int base_kind = kind & 3;
+	unsigned int tier, offset, components, stride;
+	if (!sehle_vk_uniform_resolve (prog, name, &tier, &offset, &components, &stride)) return;
+	float *dst = vk_uniform_dest (engine->vk, tier, offset);
+	if (!dst) return;
 
-	if (base_kind == SEHLE_VK_UNIFORM_PER_FRAME && (kind & SEHLE_VK_UNIFORM_CLIP_CORRECT)) {
+	for (unsigned int m = 0; m < n_values; m++) {
 		float corrected[16];
-		float *dst = (float *) vk->per_frame_mapped + offset;
-		for (unsigned int m = 0; m < n_values; m++) {
-			clip_correct_mat4 (corrected, values + 16 * m);
-			memcpy (dst + 16 * m, corrected, 16 * sizeof (float));
-		}
-	} else {
-		program_set_uniform_float_data_vk (prog, uniform, 16 * n_values, values);
+		if (tier & SEHLE_VK_UNIFORM_INV_CLIP) inv_clip_correct_mat4 (corrected, values + 16 * m);
+		else if (tier & SEHLE_VK_UNIFORM_CLIP_CORRECT) clip_correct_mat4 (corrected, values + 16 * m);
+		else memcpy (corrected, values + 16 * m, 16 * sizeof (float));
+		memcpy (dst + 16 * m, corrected, 16 * sizeof (float));
+	}
+	if ((tier & 7) == SEHLE_VK_UNIFORM_PUSH) {
+		unsigned int end = offset + n_values * 64;
+		if (end > engine->vk->push_size) engine->vk->push_size = end;
+	}
+}
+
+/* mat4x3 write (o2v): elea 3x4 row-major c[12] -> GLSL mat4x3 column-major,
+ * transposed and padded to 64 bytes. */
+static void
+write_mat4x3_transposed (float dst[16], const float src[12])
+{
+	for (int j = 0; j < 4; j++) {
+		dst[4*j + 0] = src[j];
+		dst[4*j + 1] = src[4 + j];
+		dst[4*j + 2] = src[8 + j];
+		dst[4*j + 3] = 0.0f;
+	}
+}
+
+static void
+program_set_uniform_matrix4x3_vk (SehleProgram *prog, unsigned int uniform, unsigned int n_values, const float *values)
+{
+	SehleEngine *engine = prog->resource.engine;
+	if (!engine || !engine->vk) return;
+	if (uniform >= prog->n_uniforms) return;
+	const char *name = (const char *) prog->uniforms[uniform].name;
+	if (!name) return;
+	unsigned int tier, offset, components, stride;
+	if (!sehle_vk_uniform_resolve (prog, name, &tier, &offset, &components, &stride)) return;
+	float *dst = vk_uniform_dest (engine->vk, tier, offset);
+	if (!dst) return;
+	for (unsigned int m = 0; m < n_values; m++) {
+		float packed[16];
+		write_mat4x3_transposed (packed, values + 12 * m);
+		memcpy (dst + 16 * m, packed, 16 * sizeof (float));
+	}
+	if ((tier & 7) == SEHLE_VK_UNIFORM_PUSH) {
+		unsigned int end = offset + n_values * 64;
+		if (end > engine->vk->push_size) engine->vk->push_size = end;
 	}
 }
 #endif
@@ -464,10 +551,7 @@ sehle_program_setUniformMatrix4x3fv (SehleProgram *prog, unsigned int uniform, u
 {
 #ifdef SEHLE_VULKAN
 	(void) transpose;
-	/* mat4x3: 12 components. NOTE: the elea 3x4 layout vs std140 mat4x3 column
-	 * packing is not exercised by tutorial 1 (o2v unused for n_lights=0) and
-	 * must be verified with the deferred-lighting rework. */
-	program_set_uniform_float_data_vk (prog, uniform, 12 * nvalues, values);
+	program_set_uniform_matrix4x3_vk (prog, uniform, nvalues, values);
 	return 1;
 #else
 	int loc = sehle_program_get_uniform_location (prog, uniform);

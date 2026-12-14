@@ -16,48 +16,31 @@
 
 #define HAS_TEXTURE (HAS_DIFFUSE_TEXTURE || HAS_NORMAL_TEXTURE || HAS_SPECULAR_TEXTURE || HAS_AMBIENT_TEXTURE)
 
-#include "per-frame.glsl"
+#include "frame-params.glsl"
+#include "light-params.glsl"
 
 layout(push_constant) uniform MaterialParams {
-	vec4 diffuse;
-	float shininess;
+	layout(offset = 128) vec4 diffuse;
+	layout(offset = 144) float shininess;
 #if !HAS_SPECULAR_TEXTURE
-	vec4 specular;
+	layout(offset = 160) vec4 specular;
 #endif
 #if !HAS_AMBIENT_TEXTURE
-	float ambient;
-#endif
-#ifdef FORWARD
-	/* Oversized light block; deferred to Phase 6. Kept in push constants so the
-	 * variant compiles, but the pipeline layout range is too small to bind
-	 * FORWARD DNS programs until the deferred lighting rework lands. */
-	#define NUM_LIGHTS 4
-	vec3 global_ambient;
-	vec3 light_ambient[NUM_LIGHTS];
-	vec3 light_diffuse[NUM_LIGHTS];
-	vec3 light_direct[NUM_LIGHTS];
-	/* W = 0 for directional light */
-	vec4 light_pos[NUM_LIGHTS];
-	/* Negative Z of light matrix */
-	vec3 light_dir[NUM_LIGHTS];
-	/* Radius, falloff */
-	vec2 point_attn[NUM_LIGHTS];
-	/* Inner cos, outer cos, falloff */
-	vec3 spot_attn[NUM_LIGHTS];
+	layout(offset = 176) float ambient;
 #endif
 };
 
 #if HAS_DIFFUSE_TEXTURE
-layout(set=0, binding=1) uniform sampler2D colorSampler;
+layout(set=0, binding=3) uniform sampler2D colorSampler;
 #endif
 #if HAS_NORMAL_TEXTURE
-layout(set=0, binding=2) uniform sampler2D normalSampler;
+layout(set=0, binding=4) uniform sampler2D normalSampler;
 #endif
 #if HAS_SPECULAR_TEXTURE
-layout(set=0, binding=3) uniform sampler2D specularSampler;
+layout(set=0, binding=5) uniform sampler2D specularSampler;
 #endif
 #if HAS_AMBIENT_TEXTURE
-layout(set=0, binding=4) uniform sampler2D ambientSampler;
+layout(set=0, binding=6) uniform sampler2D ambientSampler;
 #endif
 
 layout(location=0) in vec3 interpolatedVertexEye;
@@ -183,7 +166,7 @@ spot_intensity (int light, vec3 v2l_norm)
 	float outer = spot_attn[light][1];
 	float falloff = spot_attn[light][2];
 	if (falloff <= 0.0) return 1.0;
-	float c_angle = -dot(v2l_norm, light_dir[light]);
+	float c_angle = -dot(v2l_norm, light_dir[light].xyz);
 	return spot_attenuation(c_angle, inner, outer, falloff);
 }
 
@@ -193,7 +176,7 @@ lighting (vec3 normal, vec4 materialDiffuse, float ambientfactor, vec4 specular,
 	vec3 v2e = -interpolatedVertexEye;
 	vec3 v2e_norm = normalize (v2e);
 
-	vec3 diffuse_light = global_ambient;
+	vec3 diffuse_light = global_ambient.rgb;
 	vec3 specular_light = vec3(0, 0, 0);
 	for (int light = 0; light < 3; light++) {
 		vec3 v2l = light_pos[light].xyz - light_pos[light].w * interpolatedVertexEye;
@@ -202,13 +185,13 @@ lighting (vec3 normal, vec4 materialDiffuse, float ambientfactor, vec4 specular,
 		float intensity = point_intensity (light, v2l);
 		intensity *= spot_intensity (light, v2l_norm);
 
-		diffuse_light += intensity * diffuse_intensity(normal, v2l_norm) * light_diffuse[light];
-		diffuse_light += intensity * light_ambient[light];
+		diffuse_light += intensity * diffuse_intensity(normal, v2l_norm) * light_diffuse[light].rgb;
+		diffuse_light += intensity * light_ambient[light].rgb;
 
 		vec3 halfv = normalize(v2e_norm + v2l_norm);
 		float spec_intensity = dot(halfv, normal);
 		spec_intensity = pow(spec_intensity, 16);
-		specular_light += spec_intensity * light_direct[light];
+		specular_light += spec_intensity * light_direct[light].rgb;
 	}
 	vec4 color = vec4(materialDiffuse.rgb * diffuse_light + specular.rgb * specular_light, materialDiffuse.a);
 	color_fragment = color;

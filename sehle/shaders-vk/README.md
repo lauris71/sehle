@@ -41,22 +41,34 @@ G-buffer render pass in Phase 6.
 Inter-stage varyings carry explicit, matching locations on both the producer and
 consumer stage (Vulkan requires this; OpenGL did not).
 
-## Uniform model (finalized in Phase 3)
+## Uniform model (frequency-tiered)
 
-- **Per-frame UBO** at `set=0, binding=0` (`PerFrame`, declared by the shared
-  `per-frame.glsl` include): `o2v_projection`, `o2v`, `projection`,
-  `clip_plane`, `as2s[32]`, `o2v_array[128]`. std140 layout matches
-  `struct SehleVkPerFrame` in `sehle/vk/vulkan-pipeline.h`.
-- **Material/instance data** is `layout(push_constant) uniform MaterialParams
-  { ... }` — small per-draw data (diffuse, opacity, shininess, transforms).
-- **Samplers** occupy `set=0, binding=1..16` (matches
-  `SEHLE_RENDER_STATE_NUM_TEXTURES`); binding 0 is the per-frame UBO.
+Uniforms are split by update frequency into three UBO bindings, a push-constant
+range, and sampler bindings — all in one descriptor set (set=0):
 
-The split has been applied to the tutorial-1 + simple shaders
-(`control`, `depth`, `overlay`, `dns`). The deferred/renderer shaders
-(`light*`, `sky`, `stars`, `particles`, `water`, `terrain`, `foliage`,
-`occlusion`, `lightvolume`) still carry their provisional single-`SehleParams`
-UBO at binding 0 and will be re-split with the deferred-lighting rework.
+| Binding | Block | Contents |
+|---|---|---|
+| 0 | `frame-params.glsl` (`FrameParams`) | `projection`, `r_projection`, `clip_plane` (per-frame) |
+| 1 | `light-params.glsl` (`LightParams`) | forward light block (per-frame / lighting group) |
+| 2 | `object-params.glsl` (`ObjectParams`) | `as2s[32]`, `o2v_array[128]` (per-object, dynamic) |
+| 3..18 | samplers | `colorSampler`/`color_sampler`@3, `normalSampler`@4, `specularSampler`@5, `ambientSampler`@6 |
+
+Push constants (`push-object.glsl`) carry the per-object transforms
+`o2v_projection` (mat4 @ byte 0) and `o2v` (mat4x3 @ byte 64); per-material data
+follows at byte 128, declared with explicit `layout(offset = 128)` in each
+material fragment shader.
+
+The host-side std140 structs mirror `SehleVkFrameParams` / `SehleVkLightParams` /
+`SehleVkObjectParams` in `sehle/vk/vulkan-pipeline.h`. `projection` and
+`o2v_projection` are GL clip matrices pre-multiplied by `C = diag(1,-1,0.5,0.5)`
+at upload (Y flip + Z remap); `r_projection` is post-multiplied by `C^-1`; and
+elea `mat4x3` (row-major 3×4) is transposed + padded to 64 bytes on upload.
+
+The split has been applied to `control`, `depth`, `dns` and the post-process
+shaders. The deferred/renderer shaders (`light*`, `sky`, `stars`, `particles`,
+`water`, `terrain`, `foliage`, `occlusion`, `lightvolume`) still carry their
+provisional single-`SehleParams` UBO at binding 0 and will be re-split with the
+deferred-lighting rework.
 
 ## Shader inventory
 

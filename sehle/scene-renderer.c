@@ -206,7 +206,7 @@ sehle_scene_renderer_render_colors (SehleSceneRenderer *rend, const float area[]
 	sehle_render_context_set_target (&rend->ctx_fb, rend->targets[SEHLE_SCENE_RENDERER_TARGET_GBUFFER]);
 	sehle_render_context_set_viewport (&rend->ctx_fb, gi[0], gi[1], gi[2], gi[3]);
 	/* Clear everything */
-	sehle_render_context_clear (&rend->ctx_fb, 1, 1, &EleaColor4fTransparent);
+	sehle_render_context_begin_frame (&rend->ctx_fb, 1, 1, &EleaColor4fTransparent);
 	/* Opaque layer objects to GBuffer */
 	sehle_render_context_display_frame (&rend->ctx_fb, impl, inst, SEHLE_SCENE_RENDERER_OPAQUE, SEHLE_STAGE_SOLID);
 	sehle_render_context_render_gbuffer (&rend->ctx_fb);
@@ -234,7 +234,7 @@ sehle_scene_renderer_render_colors (SehleSceneRenderer *rend, const float area[]
 	sehle_render_context_set_target (&rend->ctx_fb, rend->targets[SEHLE_SCENE_RENDERER_TARGET_FRAMEBUFFER]);
 	sehle_render_context_set_viewport (&rend->ctx_fb, gi[0], gi[1], gi[2], gi[3]);
 	/* Clear colors, keep depth */
-	sehle_render_context_clear (&rend->ctx_fb, 0, 1, &rend->fb_bg);
+	sehle_render_context_begin_frame (&rend->ctx_fb, 0, 1, &rend->fb_bg);
 
 	//SehleRenderTargetDeferred *gtarget = (SehleRenderTargetDeferred *) rend->targets[SEHLE_SCENE_RENDERER_TARGET_GBUFFER];
 	sehle_render_context_bind_gbuf_textures (&rend->ctx_fb, rend->textures[SEHLE_SCENE_RENDERER_GBUF_DEPTH],
@@ -349,7 +349,7 @@ sehle_scene_renderer_render_directional_shadow (SehleSceneRenderer *rend, SehleD
 	sehle_render_context_set_viewport (&rend->ctx_sb, 0, 0, rend->targets[SEHLE_SCENE_RENDERER_TARGET_SHADOW]->width, rend->targets[SEHLE_SCENE_RENDERER_TARGET_SHADOW]->height);
 #if 1
 	/* fixme: The light shadow mask belong to AosoraLight once we have nested interfaces (Lauris) */
-	sehle_render_context_clear (&rend->ctx_sb, 1, 1, &EleaColor4fWhite);
+	sehle_render_context_begin_frame (&rend->ctx_sb, 1, 1, &EleaColor4fWhite);
 	rend->ctx_sb.lodBias = 1.0f;
 	for (int i = 0; i < 4; i++) {
 		int vpx = (i % 2) * rend->shadows[shadowidx]->width / 2;

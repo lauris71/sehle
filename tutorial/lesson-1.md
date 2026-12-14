@@ -316,7 +316,7 @@ Render context should be bound before rendering - i.e. update OpenGL render stat
 Clear frame to uniform color.
 
         EleaColor4f bg = {0.32f, 0.3f, 0.27f};
-        sehle_render_context_clear (&ctx, 1, 1, &bg);
+        sehle_render_context_begin_frame (&ctx, 1, 1, &bg);
 
 Next display all our renderables. This calls *display* virtual method of renderables, submitting geometry for subsequent render calls.
 

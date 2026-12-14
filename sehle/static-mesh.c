@@ -142,7 +142,11 @@ static_mesh_render (SehleRenderableImplementation *impl, SehleRenderableInstance
 	SEHLE_CHECK_ERRORS (0);
 	EleaMat3x4f o2v;
 	elea_mat3x4f_multiply (&o2v, &ctx->w2v, &mesh->r2w);
+#ifndef SEHLE_VULKAN
+	/* Projection is per-frame in GL and shared by other renderables; only the
+	 * Vulkan backend publishes it in render_context_render. */
 	sehle_program_setUniformMatrix4fv (prog, SEHLE_UNIFORM_PROJECTION, 1, ctx->proj.c);
+#endif
 	EleaMat4x4f o2v_proj;
 	elea_mat4x4f_multiply_mat3x4 (&o2v_proj, &ctx->proj, &o2v);
 	sehle_program_setUniformMatrix4fv (prog, SEHLE_UNIFORM_O2V_PROJECTION, 1, o2v_proj.c);
