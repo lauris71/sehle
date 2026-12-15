@@ -62,8 +62,14 @@ void sehle_vk_texture_upload (SehleVkTexture *tex,
 
 VkImage sehle_vk_texture_image (SehleVkTexture *tex);
 VkImageView sehle_vk_texture_view (SehleVkTexture *tex);
+/* Level-0-only view for render-target/framebuffer attachments (framebuffers
+ * require a single mip level). */
+VkImageView sehle_vk_texture_view_mip0 (SehleVkTexture *tex);
 VkSampler sehle_vk_texture_sampler (SehleVkTexture *tex);
 VkFormat sehle_vk_texture_get_format (SehleVkTexture *tex);
+/* Non-zero if the image uses the depth(-stencil) aspect (sampled during the
+ * deferred-light pass in the read-only depth layout). */
+unsigned int sehle_vk_texture_is_depth (SehleVkTexture *tex);
 
 #ifdef __cplusplus
 };

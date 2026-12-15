@@ -22,6 +22,14 @@ static const int debug = 0;
 
 #include "render-target-deferred.h"
 
+#ifdef SEHLE_VULKAN
+#include <sehle/vk/vulkan-internal.h>
+#include <sehle/vk/vulkan-render-target.h>
+#include <sehle/vk/vulkan-texture.h>
+
+static void render_target_deferred_build_vk (SehleRenderTargetDeferred *deftgt);
+#endif
+
 static void render_target_deferred_class_init (SehleRenderTargetDeferredClass *klass);
 static void render_target_deferred_finalize (SehleRenderTargetDeferredClass *klass, SehleRenderTargetDeferred *tgt);
 
@@ -63,6 +71,9 @@ render_target_deferred_build (SehleResource *res)
 {
 	SehleRenderTargetDeferred *deftgt = (SehleRenderTargetDeferred *) res;
 
+#ifdef SEHLE_VULKAN
+	render_target_deferred_build_vk (deftgt);
+#else
 	if (!res->gl_handle) glGenFramebuffers (1, &res->gl_handle);
 
 	glBindFramebuffer (GL_FRAMEBUFFER, res->gl_handle);
@@ -80,7 +91,72 @@ render_target_deferred_build (SehleResource *res)
 	}
 
 	glBindFramebuffer (GL_FRAMEBUFFER, 0);
+#endif
 }
+
+#ifdef SEHLE_VULKAN
+static void
+render_target_deferred_build_vk (SehleRenderTargetDeferred *deftgt)
+{
+	SehleResource *res = &deftgt->render_target.resource;
+	SehleVkEngine *vk = res->engine->vk;
+
+	/* Three color attachments, in fragment-output binding order:
+	 * location 0 = normal, 1 = albedo/ambient, 2 = specular/shininess. */
+	static const int color_slots[3] = {
+		SEHLE_RENDER_TARGET_TEXTURE_NORMAL,
+		SEHLE_RENDER_TARGET_TEXTURE_ALBEDO_AMBIENT,
+		SEHLE_RENDER_TARGET_TEXTURE_SPECULAR_SHININESS
+	};
+	VkFormat color_formats[3];
+	VkImageView color_views[3];
+
+	for (int i = 0; i < 3; i++) {
+		SehleTexture2D *tex = deftgt->tex[color_slots[i]];
+		if (!tex) {
+			sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_INVALID);
+			return;
+		}
+		tex->texture.resource.state |= SEHLE_TEXTURE_RENDER_TARGET;
+		if (sehle_resource_is_modified (&tex->texture.resource)) {
+			sehle_resource_build (&tex->texture.resource);
+		}
+		if (sehle_resource_is_invalid (&tex->texture.resource) || !tex->texture.vk) {
+			sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_INVALID);
+			return;
+		}
+		color_views[i] = sehle_vk_texture_view_mip0 (tex->texture.vk);
+		color_formats[i] = sehle_vk_texture_get_format (tex->texture.vk);
+	}
+
+	VkFormat depth_format = VK_FORMAT_UNDEFINED;
+	VkImageView depth_view = VK_NULL_HANDLE;
+	SehleTexture2D *texdepth = deftgt->tex[SEHLE_RENDER_TARGET_TEXTURE_DEPTH];
+	if (texdepth) {
+		texdepth->texture.resource.state |= SEHLE_TEXTURE_RENDER_TARGET;
+		if (sehle_resource_is_modified (&texdepth->texture.resource)) {
+			sehle_resource_build (&texdepth->texture.resource);
+		}
+		if (sehle_resource_is_invalid (&texdepth->texture.resource) || !texdepth->texture.vk) {
+			sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_INVALID);
+			return;
+		}
+		depth_view = sehle_vk_texture_view_mip0 (texdepth->texture.vk);
+		depth_format = sehle_vk_texture_get_format (texdepth->texture.vk);
+	}
+
+	if (!deftgt->render_target.vk) {
+		deftgt->render_target.vk = sehle_vk_render_target_new (vk);
+	}
+	sehle_vk_render_target_configure (deftgt->render_target.vk,
+		deftgt->render_target.width, deftgt->render_target.height,
+		3, color_formats, color_views,
+		depth_format, depth_view,
+		VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE, 0);
+
+	sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_READY);
+}
+#endif
 
 SehleRenderTargetDeferred *
 sehle_render_target_deferred_new (SehleEngine *engine, unsigned int width, unsigned int height)
@@ -100,8 +176,11 @@ sehle_render_target_deferred_new (SehleEngine *engine, unsigned int width, unsig
 			sehle_texture_2d_set_format (tgt->tex[i], formats[i], channel_types[i], SEHLE_TEXTURE_COLOR_SPACE_SRGB);
 		}
 		sehle_texture_2d_set_size (tgt->tex[i], width, height);
+		/* Render-target textures are single-mip: set a non-mipmap filter so the
+		 * Vulkan backend creates a single-level image (upper mip levels would
+		 * otherwise never be transitioned, breaking sampler layout). */
+		sehle_texture_2d_set_filter (tgt->tex[i], SEHLE_TEXTURE_FILTER_LINEAR, SEHLE_TEXTURE_FILTER_LINEAR);
 	}
-	sehle_texture_2d_set_filter (tgt->tex[SEHLE_RENDER_TARGET_TEXTURE_DEPTH], SEHLE_TEXTURE_FILTER_LINEAR, SEHLE_TEXTURE_FILTER_LINEAR);
 	sehle_resource_set_sate (&tgt->render_target.resource, SEHLE_RESOURCE_STATE_MODIFIED);
 	return tgt;
 }

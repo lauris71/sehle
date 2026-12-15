@@ -44,9 +44,10 @@ enum {
 struct _SehleVkMaterial {
 	SehleVkEngine *vk;
 	VkDescriptorSet set;
-	/* Last bound view/sampler per sampler slot, for change dedup. */
+	/* Last bound view/sampler/layout per sampler slot, for change dedup. */
 	VkImageView bound_view[SEHLE_VK_NUM_SAMPLER_BINDINGS];
 	VkSampler bound_sampler[SEHLE_VK_NUM_SAMPLER_BINDINGS];
+	VkImageLayout bound_layout[SEHLE_VK_NUM_SAMPLER_BINDINGS];
 };
 
 /*
@@ -75,6 +76,14 @@ VkDescriptorSet sehle_vk_material_set (SehleVkMaterial *m);
  * the slot already points at the same view + sampler.
  */
 void sehle_vk_material_set_sampler (SehleVkMaterial *m, unsigned int sampler_index, SehleTexture *tex);
+
+/*
+ * Write a combined image sampler into the engine's light descriptor set at
+ * `binding` (SEHLE_VK_LIGHT_BINDING_*). Depth textures are declared in the
+ * read-only depth layout so they can be both sampled and used as a write-disabled
+ * depth-test attachment during the deferred light pass.
+ */
+void sehle_vk_light_set_sampler (SehleVkEngine *vk, unsigned int binding, SehleTexture *tex);
 
 #ifdef __cplusplus
 };

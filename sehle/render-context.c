@@ -43,6 +43,7 @@ static const int debug = 0;
 #include <sehle/vk/vulkan-internal.h>
 #include <sehle/vk/vulkan-record.h>
 #include <sehle/vk/vulkan-pipeline.h>
+#include <sehle/vk/vulkan-material.h>
 #endif
 
 
@@ -128,6 +129,11 @@ sehle_render_context_release (SehleRenderContext* ctx)
 void
 sehle_render_context_reset (SehleRenderContext *ctx)
 {
+	/* Release the previous frame's render-state references (target, program,
+	 * bound textures) before re-initializing — otherwise each frame leaks one
+	 * reference per active GL/Vulkan resource. */
+	sehle_render_state_finalize (&ctx->render_state);
+
 	ctx->v2w = EleaMat3x4fIdentity;
 	ctx->w2v = EleaMat3x4fIdentity;
 	ctx->proj = EleaMat4x4fIdentity;
@@ -433,6 +439,7 @@ sehle_render_context_render_lights (SehleRenderContext* ctx)
 	/* Skip those lights that have stencil flag set at moment */
 	render_context_render_list (ctx, SEHLE_STAGE_LIGHTS, SEHLE_RENDER_LIGHTMAP, SEHLE_MATERIAL_STENCIL, 0);
 
+#ifndef SEHLE_VULKAN
 	// Render stenciled lightmaps
 	// Set up stencil
 	// We initialize it to 127 because we render back and front faces in the same pass
@@ -477,6 +484,7 @@ sehle_render_context_render_lights (SehleRenderContext* ctx)
 	// Disable stencil
 	glStencilMask (0);
 	glDisable (GL_STENCIL_TEST);
+#endif /* !SEHLE_VULKAN */
 
 	sehle_render_flags_set_blend (&ctx->render_state.flags, 1, SEHLE_BLEND_ADD, SEHLE_BLEND_SRC_ALPHA, SEHLE_BLEND_ONE_MINUS_SRC_ALPHA);
 }
@@ -513,6 +521,18 @@ sehle_render_context_bind_gbuf_textures (SehleRenderContext* ctx, SehleTexture2D
 	} else {
 		ctx->specularchannel = -1;
 	}
+
+#ifdef SEHLE_VULKAN
+	/* Wire the GBuffer textures into the light descriptor set (the deferred
+	 * light pass samples them). Depth goes to the read-only-depth layout so it
+	 * can double as a write-disabled depth-test attachment. */
+	if (ctx->engine->vk) {
+		sehle_vk_light_set_sampler (ctx->engine->vk, SEHLE_VK_LIGHT_BINDING_DEPTH, depth ? &depth->texture : NULL);
+		sehle_vk_light_set_sampler (ctx->engine->vk, SEHLE_VK_LIGHT_BINDING_NORMAL, normal ? &normal->texture : NULL);
+		sehle_vk_light_set_sampler (ctx->engine->vk, SEHLE_VK_LIGHT_BINDING_ALBEDO, albedo ? &albedo->texture : NULL);
+		sehle_vk_light_set_sampler (ctx->engine->vk, SEHLE_VK_LIGHT_BINDING_SPECULAR, specular ? &specular->texture : NULL);
+	}
+#endif
 }
 
 /*
@@ -727,11 +747,26 @@ sehle_render_context_set_gbuffer_uniforms (SehleRenderContext *ctx, SehleProgram
 	EleaMat4x4f rproj_map;
 	float c[4];
 	if (g2e >= 0) {
-		/* Reverse transformation */
+		/* Reverse transformation: framebuffer texture coords -> NDC -> eye.
+		 * The matrix `map` maps the gbuffer-area texture coordinates (u,v) and
+		 * the stored depth (Zw) back to GL NDC so the inverse GL projection
+		 * (ctx->rproj) applies unchanged. Under Vulkan the framebuffer y origin
+		 * is top-down (NDC y -1 at the top), so the y axis must be negated
+		 * relative to the GL version below. x and z are shared: clip correction
+		 * only flips y, and z stays 2*Zw-1 because the stored Vulkan depth is
+		 * already the GL depth re-encoded into [0,1]. */
+#ifdef SEHLE_VULKAN
+		EleaMat4x4f map = { 2 / (ctx->gbuf_area.c[2] - ctx->gbuf_area.c[0]), 0, 0, 0,
+			0, -2 / (ctx->gbuf_area.c[3] - ctx->gbuf_area.c[1]), 0, 0,
+			0, 0, 2, 0,
+			(ctx->gbuf_area.c[2] + ctx->gbuf_area.c[0]) / (ctx->gbuf_area.c[0] - ctx->gbuf_area.c[2]),
+			1 + 2 * ctx->gbuf_area.c[1] / (ctx->gbuf_area.c[3] - ctx->gbuf_area.c[1]), -1, 1 };
+#else
 		EleaMat4x4f map = { 2 / (ctx->gbuf_area.c[2] - ctx->gbuf_area.c[0]), 0, 0, 0,
 			0, 2 / (ctx->gbuf_area.c[3] - ctx->gbuf_area.c[1]), 0, 0,
 			0, 0, 2, 0,
 			(ctx->gbuf_area.c[2] + ctx->gbuf_area.c[0]) / (ctx->gbuf_area.c[0] - ctx->gbuf_area.c[2]), (ctx->gbuf_area.c[3] + ctx->gbuf_area.c[1]) / (ctx->gbuf_area.c[1] - ctx->gbuf_area.c[3]), -1, 1 };
+#endif
 		elea_mat4x4f_multiply (&rproj_map, &ctx->rproj, &map);
 		sehle_program_setUniformMatrix4fv (prog, g2e, 1, rproj_map.c);
 	}

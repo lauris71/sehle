@@ -47,16 +47,22 @@ sehle_vk_frame_begin (SehleVkEngine *vk, SehleRenderTarget *tgt,
 	vkResetCommandBuffer (cmd, 0);
 	vkBeginCommandBuffer (cmd, &begin);
 
-	VkClearValue clears[2];
+	/* Color attachments (always CLEAR-loaded) plus an optional depth clear. The
+	 * clear-value array is indexed by attachment index: colors first, then
+	 * depth. */
+	VkClearValue clears[SEHLE_VK_MAX_COLOR_ATTACHMENTS + 1];
 	uint32_t n_clears = 0;
-	if (clear_color) {
-		clears[n_clears].color.float32[0] = rgba[0];
-		clears[n_clears].color.float32[1] = rgba[1];
-		clears[n_clears].color.float32[2] = rgba[2];
-		clears[n_clears].color.float32[3] = rgba[3];
+	unsigned int n_colors = sehle_vk_render_target_n_colors (tgt->vk);
+	for (unsigned int i = 0; i < n_colors; i++) {
+		if (clear_color) {
+			clears[n_clears].color.float32[0] = rgba[0];
+			clears[n_clears].color.float32[1] = rgba[1];
+			clears[n_clears].color.float32[2] = rgba[2];
+			clears[n_clears].color.float32[3] = rgba[3];
+		}
 		n_clears += 1;
 	}
-	if (clear_depth) {
+	if (clear_depth && sehle_vk_render_target_has_depth (tgt->vk)) {
 		clears[n_clears].depthStencil.depth = 1.0f;
 		clears[n_clears].depthStencil.stencil = 0;
 		n_clears += 1;
@@ -81,6 +87,7 @@ sehle_vk_frame_begin (SehleVkEngine *vk, SehleRenderTarget *tgt,
 	vk->current_framebuffer = framebuffer;
 	vk->framebuffer_width = tgt->width;
 	vk->framebuffer_height = tgt->height;
+	vk->color_attachment_count = sehle_vk_render_target_n_colors (tgt->vk);
 	vk->in_render_pass = 1;
 	vk->push_size = 0;
 	/* Non-material draws fall back to the engine global set. */
@@ -132,19 +139,25 @@ sehle_vk_draw_indexed (SehleEngine *engine, SehleVertexArray *va,
 	SehleProgram *prog = engine->render_state.program;
 	if (!prog) return;
 
-	VkPipeline pipeline = sehle_vk_pipeline_get (vk, prog, va, vk->current_render_pass, engine->render_state.flags);
+	VkPipeline pipeline = sehle_vk_pipeline_get (vk, prog, va, vk->current_render_pass,
+		engine->render_state.flags, vk->color_attachment_count);
 	if (pipeline == VK_NULL_HANDLE) return;
 
 	VkCommandBuffer cmd = vk->command;
 
 	vkCmdBindPipeline (cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-	VkDescriptorSet material_set = (vk->current_material_set != VK_NULL_HANDLE)
-		? vk->current_material_set : vk->global_set;
-	vkCmdBindDescriptorSets (cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk->pipeline_layout,
-		0, 1, &material_set, 0, NULL);
+
+	/* Deferred light programs use the light descriptor set + light pipeline
+	 * layout; every other draw uses the material set (or global fallback). */
+	unsigned int is_light = sehle_vk_program_is_light (prog);
+	VkPipelineLayout layout = is_light ? vk->light_pipeline_layout : vk->pipeline_layout;
+	VkDescriptorSet descriptor_set = is_light ? vk->light_descriptor_set
+		: ((vk->current_material_set != VK_NULL_HANDLE) ? vk->current_material_set : vk->global_set);
+	vkCmdBindDescriptorSets (cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout,
+		0, 1, &descriptor_set, 0, NULL);
 
 	if (vk->push_size > 0) {
-		vkCmdPushConstants (cmd, vk->pipeline_layout,
+		vkCmdPushConstants (cmd, layout,
 			VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
 			0, vk->push_size, vk->push_constants);
 	}

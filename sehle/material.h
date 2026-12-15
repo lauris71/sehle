@@ -74,6 +74,9 @@ struct _SehleMaterialInstance {
 struct _SehleMaterialImplementation {
 	AZImplementation parent_implementation;
 	void (* bind) (SehleMaterialImplementation *impl, SehleMaterialInstance *inst, SehleRenderContext *ctx, unsigned int render_type);
+	/* Non-zero for light materials (deferred light pass): they use the engine's
+	 * light descriptor set + per-light UBO rather than a private material set. */
+	unsigned int is_light : 1;
 };
 
 struct _SehleMaterialClass {

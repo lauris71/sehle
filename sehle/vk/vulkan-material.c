@@ -158,6 +158,7 @@ sehle_vk_material_set_sampler (SehleVkMaterial *m, unsigned int sampler_index, S
 
 	VkImageView view = VK_NULL_HANDLE;
 	VkSampler sampler = VK_NULL_HANDLE;
+	VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
 	if (tex) {
 		/* Build the texture if it has pending pixel data and is not yet ready. */
@@ -168,23 +169,32 @@ sehle_vk_material_set_sampler (SehleVkMaterial *m, unsigned int sampler_index, S
 		if (sehle_resource_is_ready (&tex->resource) && tex->vk) {
 			view = sehle_vk_texture_view (tex->vk);
 			sampler = sehle_vk_texture_sampler (tex->vk);
+			/* A depth(-stencil) texture sampled in the deferred-light pass is
+			 * simultaneously a (write-disabled) depth-test attachment, so it
+			 * must be declared in the read-only depth layout to match the
+			 * render pass's depth attachment reference. */
+			if (sehle_vk_texture_is_depth (tex->vk)) {
+				layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+			}
 		}
 	}
 
 	if ((view == VK_NULL_HANDLE || sampler == VK_NULL_HANDLE) && vk->default_texture) {
 		view = sehle_vk_texture_view (vk->default_texture);
 		sampler = sehle_vk_texture_sampler (vk->default_texture);
+		layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 	}
 	if (view == VK_NULL_HANDLE || sampler == VK_NULL_HANDLE) return;
 
-	/* Dedup: the descriptor already targets this view + sampler. */
-	if (m->bound_view[sampler_index] == view && m->bound_sampler[sampler_index] == sampler) return;
+	/* Dedup: the descriptor already targets this view + sampler + layout. */
+	if (m->bound_view[sampler_index] == view && m->bound_sampler[sampler_index] == sampler &&
+		m->bound_layout[sampler_index] == layout) return;
 
 	VkDescriptorImageInfo image_info;
 	memset (&image_info, 0, sizeof (image_info));
 	image_info.sampler = sampler;
 	image_info.imageView = view;
-	image_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	image_info.imageLayout = layout;
 
 	VkWriteDescriptorSet write;
 	memset (&write, 0, sizeof (write));
@@ -200,4 +210,48 @@ sehle_vk_material_set_sampler (SehleVkMaterial *m, unsigned int sampler_index, S
 
 	m->bound_view[sampler_index] = view;
 	m->bound_sampler[sampler_index] = sampler;
+	m->bound_layout[sampler_index] = layout;
+}
+
+void
+sehle_vk_light_set_sampler (SehleVkEngine *vk, unsigned int binding, SehleTexture *tex)
+{
+	if (!vk || vk->light_descriptor_set == VK_NULL_HANDLE) return;
+
+	VkImageView view = VK_NULL_HANDLE;
+	VkSampler sampler = VK_NULL_HANDLE;
+	VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+	if (tex) {
+		if (sehle_resource_is_modified (&tex->resource) && tex->resource.engine &&
+			tex->resource.engine->running) {
+			sehle_resource_build (&tex->resource);
+		}
+		if (sehle_resource_is_ready (&tex->resource) && tex->vk) {
+			view = sehle_vk_texture_view (tex->vk);
+			sampler = sehle_vk_texture_sampler (tex->vk);
+			if (sehle_vk_texture_is_depth (tex->vk)) {
+				layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+			}
+		}
+	}
+
+	if (view == VK_NULL_HANDLE || sampler == VK_NULL_HANDLE) return;
+
+	VkDescriptorImageInfo image_info;
+	memset (&image_info, 0, sizeof (image_info));
+	image_info.sampler = sampler;
+	image_info.imageView = view;
+	image_info.imageLayout = layout;
+
+	VkWriteDescriptorSet write;
+	memset (&write, 0, sizeof (write));
+	write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+	write.dstSet = vk->light_descriptor_set;
+	write.dstBinding = binding;
+	write.descriptorCount = 1;
+	write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+	write.pImageInfo = &image_info;
+
+	vkUpdateDescriptorSets (vk->device, 1, &write, 0, NULL);
 }

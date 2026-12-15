@@ -25,35 +25,26 @@
 #define NUM_SPLITS 1
 #endif
 
-layout(set=0, binding=0, std140) uniform SehleParams {
-	// GBuffer parameters
-	vec4 viewportinv;
-	mat4 map_rprojection;
-	vec4 light_pos;
-#if SPOT || DIRECTIONAL
-	vec3 lightdir;
-#endif
-	vec3 ambient;
-	vec3 diffuse;
-	vec3 direct;
-#if POINT
-	/* Min distance, radius, falloff */
-	vec3 point_attn;
-#endif
-#if SPOT
-	/* Inner cos, outer cos, falloff */
-	vec3 spot_attn;
-#endif
-#if HAS_SHADOW
-	float splits[NUM_SPLITS];
-	mat4 eye2shadow[NUM_SPLITS];
-#endif
+// Shared SehleParams block; all members declared unconditionally so the
+// push-constant layout is identical for the vertex stage (l2w_w2v_projection @
+// 0) and this fragment stage (map_rprojection @ 64 onwards).
+layout(push_constant) uniform SehleParams {
+	mat4 l2w_w2v_projection;   // @ 0    (vertex only)
+	mat4 map_rprojection;      // @ 64
+	vec4 viewportinv;          // @ 128
+	vec4 light_pos;            // @ 144
+	vec3 lightdir;             // @ 160
+	vec3 ambient;              // @ 176
+	vec3 diffuse;              // @ 192
+	vec3 direct;               // @ 208
+	vec3 point_attn;           // @ 224
+	vec3 spot_attn;            // @ 240
 };
 
-layout(set=0, binding=1) uniform sampler2D depthSampler;
-layout(set=0, binding=2) uniform sampler2D normalSampler;
-layout(set=0, binding=3) uniform sampler2D albedoSampler;
-layout(set=0, binding=4) uniform sampler2D specularSampler;
+layout(set=0, binding=0) uniform sampler2D depthSampler;
+layout(set=0, binding=1) uniform sampler2D normalSampler;
+layout(set=0, binding=2) uniform sampler2D albedoSampler;
+layout(set=0, binding=3) uniform sampler2D specularSampler;
 #if HAS_SHADOW
 layout(set=0, binding=5) uniform sampler2DShadow shadowSampler;
 #endif
@@ -62,8 +53,6 @@ layout(set=0, binding=6) uniform sampler2D densitySampler;
 #endif
 
 layout(location=0) out vec4 color_fragment;
-
-layout(location=4) in vec4 interpolatedColor;
 
 #include "decodeGBuffer.txt"
 

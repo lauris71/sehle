@@ -84,11 +84,11 @@ sehle_material_bind (SehleMaterialImplementation *impl, SehleMaterialInstance *i
 {
 	sehle_render_context_set_render_state (ctx, inst->state_flags);
 #ifdef SEHLE_VULKAN
-	if (ctx->engine->vk && !inst->vk) {
+	if (ctx->engine->vk && !impl->is_light && !inst->vk) {
 		inst->vk = sehle_vk_material_new (ctx->engine->vk);
 	}
 	impl->bind (impl, inst, ctx, render_type);
-	if (inst->vk) ctx->engine->vk->current_material_set = sehle_vk_material_set (inst->vk);
+	if (inst->vk && !impl->is_light) ctx->engine->vk->current_material_set = sehle_vk_material_set (inst->vk);
 #else
 	impl->bind (impl, inst, ctx, render_type);
 #endif

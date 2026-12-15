@@ -19,11 +19,16 @@ struct _SehleVkRenderTarget {
 	unsigned int width;
 	unsigned int height;
 
-	/* Cached keys for change detection. */
-	VkFormat color_format;
+	/* Current attachment set (the render pass is keyed on format + depth ops;
+	 * the framebuffer is additionally keyed on extent + views). */
+	unsigned int n_colors;
+	VkFormat color_formats[SEHLE_VK_MAX_COLOR_ATTACHMENTS];
+	VkImageView color_views[SEHLE_VK_MAX_COLOR_ATTACHMENTS];
 	VkFormat depth_format;
-	VkImageView color_view;
 	VkImageView depth_view;
+	VkAttachmentLoadOp depth_load_op;
+	VkAttachmentStoreOp depth_store_op;
+	unsigned int read_only_depth;
 };
 
 SehleVkRenderTarget *
@@ -34,10 +39,10 @@ sehle_vk_render_target_new (SehleVkEngine *vk)
 	rt->vk = vk;
 	rt->render_pass = VK_NULL_HANDLE;
 	rt->framebuffer = VK_NULL_HANDLE;
-	rt->color_format = VK_FORMAT_UNDEFINED;
 	rt->depth_format = VK_FORMAT_UNDEFINED;
-	rt->color_view = VK_NULL_HANDLE;
 	rt->depth_view = VK_NULL_HANDLE;
+	rt->depth_load_op = VK_ATTACHMENT_LOAD_OP_CLEAR;
+	rt->depth_store_op = VK_ATTACHMENT_STORE_OP_STORE;
 	return rt;
 }
 
@@ -72,59 +77,65 @@ destroy_framebuffer (SehleVkRenderTarget *rt)
 static int
 create_render_pass (SehleVkRenderTarget *rt)
 {
-	VkAttachmentDescription attachments[2];
-	VkAttachmentReference color_ref;
+	VkAttachmentDescription attachments[SEHLE_VK_MAX_COLOR_ATTACHMENTS + 1];
+	VkAttachmentReference color_refs[SEHLE_VK_MAX_COLOR_ATTACHMENTS];
 	VkAttachmentReference depth_ref;
 	uint32_t n_attachments = 0;
-	uint32_t color_index = VK_ATTACHMENT_UNUSED;
-	uint32_t depth_index = VK_ATTACHMENT_UNUSED;
 
-	if (rt->color_format != VK_FORMAT_UNDEFINED) {
-		color_index = n_attachments;
+	memset (attachments, 0, sizeof (attachments));
+	memset (color_refs, 0, sizeof (color_refs));
+
+	for (unsigned int i = 0; i < rt->n_colors; i++) {
+		color_refs[i].attachment = n_attachments;
+		color_refs[i].layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
 		VkAttachmentDescription *a = &attachments[n_attachments++];
-		memset (a, 0, sizeof (*a));
-		a->format = rt->color_format;
+		a->format = rt->color_formats[i];
 		a->samples = VK_SAMPLE_COUNT_1_BIT;
 		a->loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
 		a->storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 		a->stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 		a->stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
 		a->initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+		/* Sampled by a later pass (deferred GBuffer) or by the post-process. */
 		a->finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 	}
 
-	if (rt->depth_format != VK_FORMAT_UNDEFINED) {
+	uint32_t depth_index = VK_ATTACHMENT_UNUSED;
+	if (rt->depth_format != VK_FORMAT_UNDEFINED && rt->depth_view != VK_NULL_HANDLE) {
 		depth_index = n_attachments;
 		VkAttachmentDescription *a = &attachments[n_attachments++];
-		memset (a, 0, sizeof (*a));
 		a->format = rt->depth_format;
 		a->samples = VK_SAMPLE_COUNT_1_BIT;
-		a->loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-		a->storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+		a->loadOp = rt->depth_load_op;
+		a->storeOp = rt->depth_store_op;
 		a->stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 		a->stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-		a->initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-		/* The depth attachment is not sampled later in the single-subpass path,
-		 * so it ends in the attachment layout (no SAMPLED usage required). */
-		a->finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+		/* Read-only depth: the image is simultaneously a (write-disabled)
+		 * depth-test attachment and a sampled shader resource. It enters the
+		 * pass in the layout the GBuffer pass left it in. */
+		a->initialLayout = (rt->depth_load_op == VK_ATTACHMENT_LOAD_OP_LOAD)
+			? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+			: VK_IMAGE_LAYOUT_UNDEFINED;
+		a->finalLayout = rt->read_only_depth
+			? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+			: VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 	}
 
 	if (!n_attachments) return 0;
 
-	if (color_index != VK_ATTACHMENT_UNUSED) {
-		color_ref.attachment = color_index;
-		color_ref.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-	}
 	if (depth_index != VK_ATTACHMENT_UNUSED) {
 		depth_ref.attachment = depth_index;
-		depth_ref.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+		depth_ref.layout = rt->read_only_depth
+			? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+			: VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 	}
 
 	VkSubpassDescription subpass;
 	memset (&subpass, 0, sizeof (subpass));
 	subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-	subpass.colorAttachmentCount = (color_index != VK_ATTACHMENT_UNUSED) ? 1 : 0;
-	subpass.pColorAttachments = (color_index != VK_ATTACHMENT_UNUSED) ? &color_ref : NULL;
+	subpass.colorAttachmentCount = rt->n_colors;
+	subpass.pColorAttachments = rt->n_colors ? color_refs : NULL;
 	subpass.pDepthStencilAttachment = (depth_index != VK_ATTACHMENT_UNUSED) ? &depth_ref : NULL;
 
 	/* Two dependencies: (1) external -> subpass 0 transitions the attachments to
@@ -169,9 +180,9 @@ create_render_pass (SehleVkRenderTarget *rt)
 static int
 create_framebuffer (SehleVkRenderTarget *rt)
 {
-	VkImageView views[2];
+	VkImageView views[SEHLE_VK_MAX_COLOR_ATTACHMENTS + 1];
 	uint32_t n_views = 0;
-	if (rt->color_view != VK_NULL_HANDLE) views[n_views++] = rt->color_view;
+	for (unsigned int i = 0; i < rt->n_colors; i++) views[n_views++] = rt->color_views[i];
 	if (rt->depth_view != VK_NULL_HANDLE) views[n_views++] = rt->depth_view;
 
 	VkFramebufferCreateInfo info;
@@ -195,21 +206,44 @@ create_framebuffer (SehleVkRenderTarget *rt)
 void
 sehle_vk_render_target_configure (SehleVkRenderTarget *rt,
 	unsigned int width, unsigned int height,
-	VkFormat color_format, VkImageView color_view,
-	VkFormat depth_format, VkImageView depth_view)
+	unsigned int n_colors,
+	const VkFormat *color_formats, const VkImageView *color_views,
+	VkFormat depth_format, VkImageView depth_view,
+	VkAttachmentLoadOp depth_load_op, VkAttachmentStoreOp depth_store_op,
+	unsigned int read_only_depth)
 {
-	int format_changed = (rt->color_format != color_format) || (rt->depth_format != depth_format);
-	int size_changed = (rt->width != width) || (rt->height != height);
-	int views_changed = (rt->color_view != color_view) || (rt->depth_view != depth_view);
+	if (!rt) return;
 
 	/* A render pass rebuild also invalidates the framebuffer. */
+	int format_changed = (rt->n_colors != n_colors) || (rt->depth_format != depth_format)
+		|| (rt->depth_load_op != depth_load_op) || (rt->depth_store_op != depth_store_op)
+		|| (rt->read_only_depth != read_only_depth);
+	if (!format_changed) {
+		for (unsigned int i = 0; i < n_colors; i++) {
+			if (rt->color_formats[i] != color_formats[i]) { format_changed = 1; break; }
+		}
+	}
+	int size_changed = (rt->width != width) || (rt->height != height);
+	int views_changed = (rt->depth_view != depth_view);
+	if (!views_changed) {
+		for (unsigned int i = 0; i < n_colors; i++) {
+			if (rt->color_views[i] != color_views[i]) { views_changed = 1; break; }
+		}
+	}
+
 	if (rt->render_pass == VK_NULL_HANDLE || format_changed) {
 		destroy_framebuffer (rt);
 		destroy_render_pass (rt);
-		rt->color_format = color_format;
+		rt->n_colors = n_colors;
+		for (unsigned int i = 0; i < n_colors; i++) {
+			rt->color_formats[i] = color_formats[i];
+			rt->color_views[i] = color_views[i];
+		}
 		rt->depth_format = depth_format;
-		rt->color_view = color_view;
 		rt->depth_view = depth_view;
+		rt->depth_load_op = depth_load_op;
+		rt->depth_store_op = depth_store_op;
+		rt->read_only_depth = read_only_depth;
 		rt->width = width;
 		rt->height = height;
 		if (!create_render_pass (rt)) return;
@@ -217,7 +251,7 @@ sehle_vk_render_target_configure (SehleVkRenderTarget *rt,
 
 	if (rt->framebuffer == VK_NULL_HANDLE || size_changed || views_changed) {
 		destroy_framebuffer (rt);
-		rt->color_view = color_view;
+		for (unsigned int i = 0; i < n_colors; i++) rt->color_views[i] = color_views[i];
 		rt->depth_view = depth_view;
 		rt->width = width;
 		rt->height = height;
@@ -235,4 +269,16 @@ VkFramebuffer
 sehle_vk_render_target_framebuffer (SehleVkRenderTarget *rt)
 {
 	return rt->framebuffer;
+}
+
+unsigned int
+sehle_vk_render_target_n_colors (SehleVkRenderTarget *rt)
+{
+	return rt->n_colors;
+}
+
+unsigned int
+sehle_vk_render_target_has_depth (SehleVkRenderTarget *rt)
+{
+	return (rt->depth_view != VK_NULL_HANDLE && rt->depth_format != VK_FORMAT_UNDEFINED);
 }

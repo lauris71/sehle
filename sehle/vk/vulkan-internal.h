@@ -107,6 +107,15 @@ struct _SehleVkEngine {
 	 * drawing via sehle_material_bind, otherwise the engine global set. */
 	VkDescriptorSet current_material_set;
 
+	/* Deferred light-pass layout + GBuffer sampler descriptor set. The light
+	 * program stores its per-light SehleParams in push constants (parallel to
+	 * the object/material push data) and only the depth/normal/albedo/specular
+	 * GBuffer samplers in a descriptor set, so it needs a separate pipeline
+	 * layout with a push-constant range (and no UBO binding). */
+	VkDescriptorSetLayout light_descriptor_set_layout;
+	VkPipelineLayout light_pipeline_layout;
+	VkDescriptorSet light_descriptor_set;
+
 	/* Frame recorder state (Phase 4). */
 	VkCommandBuffer command;
 	unsigned int in_render_pass : 1;
@@ -114,6 +123,7 @@ struct _SehleVkEngine {
 	VkFramebuffer current_framebuffer;
 	uint32_t framebuffer_width;
 	uint32_t framebuffer_height;
+	uint32_t color_attachment_count;
 	uint8_t push_constants[SEHLE_VK_PUSH_CONSTANT_SIZE];
 	uint32_t push_size;
 	VkViewport viewport;

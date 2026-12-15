@@ -274,6 +274,14 @@ sehle_program_get_uniform_location (SehleProgram *prog, unsigned int uniform)
  * object UBO or the push-constant staging buffer. Samplers go to descriptors.
  */
 
+/* True when `tier` stores into the shared push-constant buffer. */
+static int
+vk_tier_uses_push (unsigned int tier)
+{
+	unsigned int t = tier & 7;
+	return (t == SEHLE_VK_UNIFORM_PUSH) || (t == SEHLE_VK_UNIFORM_LIGHT_APPLY);
+}
+
 static float *
 vk_uniform_dest (SehleVkEngine *vk, unsigned int tier, unsigned int offset)
 {
@@ -282,6 +290,8 @@ vk_uniform_dest (SehleVkEngine *vk, unsigned int tier, unsigned int offset)
 	case SEHLE_VK_UNIFORM_LIGHT: return (float *) ((char *) vk->light_mapped + offset);
 	case SEHLE_VK_UNIFORM_OBJECT: return (float *) ((char *) vk->object_mapped + offset);
 	case SEHLE_VK_UNIFORM_PUSH: return (float *) ((char *) vk->push_constants + offset);
+	/* Deferred light SehleParams also live in the shared push-constant buffer. */
+	case SEHLE_VK_UNIFORM_LIGHT_APPLY: return (float *) ((char *) vk->push_constants + offset);
 	default: return NULL;
 	}
 }
@@ -312,7 +322,7 @@ program_set_uniform_float_data_vk (SehleProgram *prog, unsigned int uniform, uns
 	unsigned int tier, offset, components, stride;
 	if (!sehle_vk_uniform_resolve (prog, name, &tier, &offset, &components, &stride)) return;
 	vk_uniform_write (engine->vk, tier, offset, n_values, values, components, stride);
-	if ((tier & 7) == SEHLE_VK_UNIFORM_PUSH) {
+	if (vk_tier_uses_push (tier)) {
 		unsigned int end = offset + (n_values / (components ? components : 1)) * (stride ? stride : (components ? components : n_values)) * sizeof (float);
 		if (end > engine->vk->push_size) engine->vk->push_size = end;
 	}
@@ -385,7 +395,7 @@ program_set_uniform_matrix4_vk (SehleProgram *prog, unsigned int uniform, unsign
 		else memcpy (corrected, values + 16 * m, 16 * sizeof (float));
 		memcpy (dst + 16 * m, corrected, 16 * sizeof (float));
 	}
-	if ((tier & 7) == SEHLE_VK_UNIFORM_PUSH) {
+	if (vk_tier_uses_push (tier)) {
 		unsigned int end = offset + n_values * 64;
 		if (end > engine->vk->push_size) engine->vk->push_size = end;
 	}

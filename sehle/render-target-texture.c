@@ -163,7 +163,7 @@ render_target_texture_build_vk (SehleRenderTargetTexture *ttex)
 			sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_INVALID);
 			return;
 		}
-		color_view = sehle_vk_texture_view (ttex->texcolor->texture.vk);
+		color_view = sehle_vk_texture_view_mip0 (ttex->texcolor->texture.vk);
 		color_format = sehle_vk_texture_get_format (ttex->texcolor->texture.vk);
 	}
 
@@ -176,7 +176,7 @@ render_target_texture_build_vk (SehleRenderTargetTexture *ttex)
 			sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_INVALID);
 			return;
 		}
-		depth_view = sehle_vk_texture_view (ttex->texdepth->texture.vk);
+		depth_view = sehle_vk_texture_view_mip0 (ttex->texdepth->texture.vk);
 		depth_format = sehle_vk_texture_get_format (ttex->texdepth->texture.vk);
 	}
 
@@ -189,9 +189,15 @@ render_target_texture_build_vk (SehleRenderTargetTexture *ttex)
 	if (!ttex->render_target.vk) {
 		ttex->render_target.vk = sehle_vk_render_target_new (vk);
 	}
+	VkFormat color_formats[1] = { color_format };
+	VkImageView color_views[1] = { color_view };
 	sehle_vk_render_target_configure (ttex->render_target.vk,
 		ttex->render_target.width, ttex->render_target.height,
-		color_format, color_view, depth_format, depth_view);
+		color_view != VK_NULL_HANDLE ? 1 : 0, color_formats, color_views,
+		depth_format, depth_view,
+		ttex->depth_read_only ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR,
+		ttex->depth_read_only ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE,
+		ttex->depth_read_only);
 
 	sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_READY);
 }
@@ -306,6 +312,9 @@ sehle_render_target_texture_set_depth (SehleRenderTargetTexture *ttex, unsigned 
 	if (ttex->texdepth) az_object_unref (AZ_OBJECT (ttex->texdepth));
 	ttex->texdepth = texture;
 	if (ttex->texdepth) az_object_ref (AZ_OBJECT (ttex->texdepth));
+	/* An explicitly shared depth texture (deferred light pass) is only ever
+	 * tested, never written: it stays in the read-only depth layout. */
+	ttex->depth_read_only = (has_depth && texture) ? 1 : 0;
 	sehle_resource_set_sate (&ttex->render_target.resource, SEHLE_RESOURCE_STATE_MODIFIED);
 }
 

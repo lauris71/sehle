@@ -19,6 +19,7 @@
 #include <sehle/vk/vulkan-pipeline.h>
 #include <sehle/vk/vulkan-shader.h>
 #include <sehle/vk/vulkan-material.h>
+#include <sehle/vk/vulkan-render-target.h>
 
 typedef struct _PipelineEntry {
 	VkPipeline pipeline;
@@ -27,6 +28,7 @@ typedef struct _PipelineEntry {
 	VkRenderPass render_pass;
 	uint32_t flags;
 	uint32_t topology;
+	uint32_t color_attachment_count;
 	VkVertexInputBindingDescription bindings[SEHLE_NUM_VERTEX_BINDINGS];
 	VkVertexInputAttributeDescription attributes[SEHLE_NUM_VERTEX_BINDINGS];
 	uint32_t n_bindings;
@@ -155,7 +157,9 @@ sehle_vk_pipeline_layouts_create (SehleVkEngine *vk)
 	push_range.offset = 0;
 	uint32_t max_push = vk->device_properties.limits.maxPushConstantsSize;
 	if (max_push > SEHLE_VK_PUSH_CONSTANT_SIZE) max_push = SEHLE_VK_PUSH_CONSTANT_SIZE;
-	if (max_push < SEHLE_VK_PUSH_OFFSET_MATERIAL) max_push = SEHLE_VK_PUSH_OFFSET_MATERIAL;
+	/* Both the material (o2v + material data) and the deferred light (256-byte
+	 * SehleParams) push blocks must fit in the declared range. */
+	if (max_push < SEHLE_VK_PUSH_LIGHT_SIZE) max_push = SEHLE_VK_PUSH_LIGHT_SIZE;
 	push_range.size = max_push;
 	vk->push_constant_size = max_push;
 
@@ -193,6 +197,47 @@ sehle_vk_pipeline_layouts_create (SehleVkEngine *vk)
 	sehle_vk_material_write_defaults (vk, vk->global_set);
 	vk->current_material_set = vk->global_set;
 
+	/* Deferred light program: its own descriptor set (GBuffer samplers only) and
+	 * a matching pipeline layout with a push-constant range for the per-light
+	 * SehleParams. */
+	VkDescriptorSetLayoutBinding light_bindings[SEHLE_VK_LIGHT_NUM_SAMPLERS];
+	memset (light_bindings, 0, sizeof (light_bindings));
+	for (uint32_t i = 0; i < SEHLE_VK_LIGHT_NUM_SAMPLERS; i++) {
+		light_bindings[i].binding = SEHLE_VK_LIGHT_BINDING_DEPTH + i;
+		light_bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+		light_bindings[i].descriptorCount = 1;
+		light_bindings[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+	}
+	memset (&set_info, 0, sizeof (set_info));
+	set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+	set_info.bindingCount = SEHLE_VK_LIGHT_NUM_SAMPLERS;
+	set_info.pBindings = light_bindings;
+	if (vkCreateDescriptorSetLayout (vk->device, &set_info, NULL, &vk->light_descriptor_set_layout) != VK_SUCCESS) {
+		fprintf (stderr, "SehleVulkan: vkCreateDescriptorSetLayout (light) failed\n");
+		return 0;
+	}
+
+	memset (&layout_info, 0, sizeof (layout_info));
+	layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+	layout_info.setLayoutCount = 1;
+	layout_info.pSetLayouts = &vk->light_descriptor_set_layout;
+	layout_info.pushConstantRangeCount = 1;
+	layout_info.pPushConstantRanges = &push_range;
+	if (vkCreatePipelineLayout (vk->device, &layout_info, NULL, &vk->light_pipeline_layout) != VK_SUCCESS) {
+		fprintf (stderr, "SehleVulkan: vkCreatePipelineLayout (light) failed\n");
+		return 0;
+	}
+
+	memset (&set_alloc, 0, sizeof (set_alloc));
+	set_alloc.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+	set_alloc.descriptorPool = vk->descriptor_pool;
+	set_alloc.descriptorSetCount = 1;
+	set_alloc.pSetLayouts = &vk->light_descriptor_set_layout;
+	if (vkAllocateDescriptorSets (vk->device, &set_alloc, &vk->light_descriptor_set) != VK_SUCCESS) {
+		fprintf (stderr, "SehleVulkan: vkAllocateDescriptorSets (light) failed\n");
+		return 0;
+	}
+
 	vk->pipeline_cache = (SehleVkPipelineCache *) calloc (1, sizeof (SehleVkPipelineCache));
 	return 1;
 }
@@ -212,9 +257,21 @@ sehle_vk_pipeline_layouts_destroy (SehleVkEngine *vk)
 		vkFreeDescriptorSets (vk->device, vk->descriptor_pool, 1, &vk->global_set);
 		vk->global_set = VK_NULL_HANDLE;
 	}
+	if (vk->light_descriptor_set != VK_NULL_HANDLE) {
+		vkFreeDescriptorSets (vk->device, vk->descriptor_pool, 1, &vk->light_descriptor_set);
+		vk->light_descriptor_set = VK_NULL_HANDLE;
+	}
 	destroy_ubo (vk, &vk->object_buffer, &vk->object_memory, &vk->object_mapped);
 	destroy_ubo (vk, &vk->light_buffer, &vk->light_memory, &vk->light_mapped);
 	destroy_ubo (vk, &vk->frame_buffer, &vk->frame_memory, &vk->frame_mapped);
+	if (vk->light_pipeline_layout != VK_NULL_HANDLE) {
+		vkDestroyPipelineLayout (vk->device, vk->light_pipeline_layout, NULL);
+		vk->light_pipeline_layout = VK_NULL_HANDLE;
+	}
+	if (vk->light_descriptor_set_layout != VK_NULL_HANDLE) {
+		vkDestroyDescriptorSetLayout (vk->device, vk->light_descriptor_set_layout, NULL);
+		vk->light_descriptor_set_layout = VK_NULL_HANDLE;
+	}
 	if (vk->pipeline_layout != VK_NULL_HANDLE) {
 		vkDestroyPipelineLayout (vk->device, vk->pipeline_layout, NULL);
 		vk->pipeline_layout = VK_NULL_HANDLE;
@@ -401,6 +458,7 @@ fill_vertex_input (SehleVertexArray *va, VkVertexInputBindingDescription *bindin
 static VkPipeline
 create_graphics_pipeline (SehleVkEngine *vk, VkShaderModule vs, VkShaderModule fs,
 	VkRenderPass render_pass, unsigned int flags, uint32_t topology,
+	uint32_t color_attachment_count, VkPipelineLayout layout,
 	VkVertexInputBindingDescription *bindings, uint32_t n_bindings,
 	VkVertexInputAttributeDescription *attributes, uint32_t n_attributes)
 {
@@ -472,11 +530,22 @@ create_graphics_pipeline (SehleVkEngine *vk, VkShaderModule vs, VkShaderModule f
 		: 0;
 	blend_attachment.colorWriteMask = color_mask;
 
+	/* One identical blend state per color attachment of the render pass (an
+	 * MRT target such as the deferred GBuffer has 3). A render pass with no
+	 * color attachment (depth-only) draws with attachmentCount 0, which Vulkan
+	 * allows only when rasterization produces no fragments (not our case), so
+	 * clamp to at least 1; the depth-only path currently never issues indexed
+	 * color draws. */
+	uint32_t n_attachments = color_attachment_count ? color_attachment_count : 1;
+	if (n_attachments > SEHLE_VK_MAX_COLOR_ATTACHMENTS) n_attachments = SEHLE_VK_MAX_COLOR_ATTACHMENTS;
+	VkPipelineColorBlendAttachmentState blend_attachments[SEHLE_VK_MAX_COLOR_ATTACHMENTS];
+	for (uint32_t i = 0; i < n_attachments; i++) blend_attachments[i] = blend_attachment;
+
 	VkPipelineColorBlendStateCreateInfo blend_state;
 	memset (&blend_state, 0, sizeof (blend_state));
 	blend_state.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-	blend_state.attachmentCount = 1;
-	blend_state.pAttachments = &blend_attachment;
+	blend_state.attachmentCount = n_attachments;
+	blend_state.pAttachments = blend_attachments;
 
 	VkDynamicState dynamic_states[2] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
 	VkPipelineDynamicStateCreateInfo dynamic_state;
@@ -498,7 +567,7 @@ create_graphics_pipeline (SehleVkEngine *vk, VkShaderModule vs, VkShaderModule f
 	info.pDepthStencilState = &depth_state;
 	info.pColorBlendState = &blend_state;
 	info.pDynamicState = &dynamic_state;
-	info.layout = vk->pipeline_layout;
+	info.layout = layout;
 	info.renderPass = render_pass;
 	info.subpass = 0;
 
@@ -533,7 +602,8 @@ vertex_input_equal (const PipelineEntry *e,
 
 VkPipeline
 sehle_vk_pipeline_get (SehleVkEngine *vk, SehleProgram *prog,
-	SehleVertexArray *va, VkRenderPass render_pass, unsigned int flags)
+	SehleVertexArray *va, VkRenderPass render_pass, unsigned int flags,
+	uint32_t color_attachment_count)
 {
 	/* Ensure the program (and therefore its shader modules) is built. */
 	if (prog && !sehle_resource_is_ready (&prog->resource)) {
@@ -564,13 +634,15 @@ sehle_vk_pipeline_get (SehleVkEngine *vk, SehleProgram *prog,
 		PipelineEntry *e = &cache->entries[i];
 		if (e->vs == vs && e->fs == fs && e->render_pass == render_pass &&
 			e->flags == flags && e->topology == topology &&
+			e->color_attachment_count == color_attachment_count &&
 			vertex_input_equal (e, bindings, n_bindings, attributes, n_attributes)) {
 			return e->pipeline;
 		}
 	}
 
+	VkPipelineLayout layout = sehle_vk_program_is_light (prog) ? vk->light_pipeline_layout : vk->pipeline_layout;
 	VkPipeline pipeline = create_graphics_pipeline (vk, vs, fs, render_pass, flags, topology,
-		bindings, n_bindings, attributes, n_attributes);
+		color_attachment_count, layout, bindings, n_bindings, attributes, n_attributes);
 	if (pipeline == VK_NULL_HANDLE) return VK_NULL_HANDLE;
 
 	if (cache->n_entries >= cache->allocated) {
@@ -584,6 +656,7 @@ sehle_vk_pipeline_get (SehleVkEngine *vk, SehleProgram *prog,
 	e->render_pass = render_pass;
 	e->flags = flags;
 	e->topology = topology;
+	e->color_attachment_count = color_attachment_count;
 	e->n_bindings = n_bindings;
 	e->n_attributes = n_attributes;
 	memcpy (e->bindings, bindings, n_bindings * sizeof (VkVertexInputBindingDescription));
@@ -597,7 +670,15 @@ program_family (SehleProgram *prog)
 	if (strstr (id, "Sehle::DNSProgram")) return 1;
 	if (strstr (id, "Sehle::ControlProgram")) return 2;
 	if (strstr (id, "Sehle::DepthProgram")) return 3;
+	if (strstr (id, "Sehle::LightVolume")) return 5;
+	if (strstr (id, "Sehle::Light_")) return 4;
 	return 0;
+}
+
+unsigned int
+sehle_vk_program_is_light (SehleProgram *prog)
+{
+	return program_family (prog) == 4;
 }
 
 unsigned int
@@ -609,6 +690,61 @@ sehle_vk_uniform_resolve (SehleProgram *prog, const char *name, unsigned int *ti
 	if (stride) *stride = 0;
 
 	if (!name) return 0;
+
+	/* Deferred light program: per-light SehleParams push constants. The light
+	 * program shares uniform *names* with the DNS material (light_pos/ambient/
+	 * diffuse/point_attn/spot_attn) but they live in a different (push-constant)
+	 * block, so resolve them before the material mappings below. */
+	if (family == 4) {
+		if (!strcmp (name, "l2w_w2v_projection")) {
+			*tier = SEHLE_VK_UNIFORM_LIGHT_APPLY | SEHLE_VK_UNIFORM_CLIP_CORRECT;
+			*offset = SEHLE_VK_LIGHT_APPLY_OFFSET_L2W_W2V_PROJECTION; return 1;
+		}
+		if (!strcmp (name, "map_rprojection")) {
+			/* NOTE: no INV_CLIP here. map_rprojection = rproj * map already
+			 * maps window/texture coords + [0,1] depth to GL NDC, so it must
+			 * not be clip-corrected again (the map does the 2*depth-1 and the
+			 * y-convention handling). */
+			*tier = SEHLE_VK_UNIFORM_LIGHT_APPLY;
+			*offset = SEHLE_VK_LIGHT_APPLY_OFFSET_MAP_RPROJECTION; return 1;
+		}
+		if (!strcmp (name, "viewportinv")) {
+			*tier = SEHLE_VK_UNIFORM_LIGHT_APPLY; *offset = SEHLE_VK_LIGHT_APPLY_OFFSET_VIEWPORTINV;
+			*components = 4; *stride = 4; return 1;
+		}
+		if (!strcmp (name, "light_pos")) {
+			*tier = SEHLE_VK_UNIFORM_LIGHT_APPLY; *offset = SEHLE_VK_LIGHT_APPLY_OFFSET_LIGHT_POS;
+			*components = 4; *stride = 4; return 1;
+		}
+		if (!strcmp (name, "lightdir")) {
+			*tier = SEHLE_VK_UNIFORM_LIGHT_APPLY; *offset = SEHLE_VK_LIGHT_APPLY_OFFSET_LIGHT_DIR;
+			*components = 3; *stride = 4; return 1;
+		}
+		if (!strcmp (name, "ambient")) {
+			*tier = SEHLE_VK_UNIFORM_LIGHT_APPLY; *offset = SEHLE_VK_LIGHT_APPLY_OFFSET_AMBIENT;
+			*components = 3; *stride = 4; return 1;
+		}
+		if (!strcmp (name, "diffuse")) {
+			*tier = SEHLE_VK_UNIFORM_LIGHT_APPLY; *offset = SEHLE_VK_LIGHT_APPLY_OFFSET_DIFFUSE;
+			*components = 3; *stride = 4; return 1;
+		}
+		if (!strcmp (name, "direct")) {
+			*tier = SEHLE_VK_UNIFORM_LIGHT_APPLY; *offset = SEHLE_VK_LIGHT_APPLY_OFFSET_DIRECT;
+			*components = 3; *stride = 4; return 1;
+		}
+		if (!strcmp (name, "point_attn")) {
+			*tier = SEHLE_VK_UNIFORM_LIGHT_APPLY; *offset = SEHLE_VK_LIGHT_APPLY_OFFSET_POINT_ATTN;
+			*components = 3; *stride = 4; return 1;
+		}
+		if (!strcmp (name, "spot_attn")) {
+			*tier = SEHLE_VK_UNIFORM_LIGHT_APPLY; *offset = SEHLE_VK_LIGHT_APPLY_OFFSET_SPOT_ATTN;
+			*components = 3; *stride = 4; return 1;
+		}
+		/* Samplers are written into the light descriptor set directly by
+		 * sehle_render_context_bind_gbuf_textures; shadow/density are not
+		 * implemented yet. */
+		return 0;
+	}
 
 	/* Samplers. */
 	if (!strcmp (name, "colorSampler") || !strcmp (name, "color_sampler")) {

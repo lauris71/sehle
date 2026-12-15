@@ -91,6 +91,38 @@ typedef struct _SehleVkObjectParams {
 	float o2v_array[SEHLE_VK_MAX_INSTANCES][16];
 } SehleVkObjectParams;
 
+/*
+ * Deferred light-pass "SehleParams" data, written per draw into the push
+ * constant range (parallel to the object/material push data in the shared
+ * engine push buffer). All members are declared unconditionally so the layout
+ * is stable across POINT/SPOT/DIRECTIONAL program variants; unused members are
+ * simply not referenced. Total 256 bytes.
+ */
+/* Byte offsets into the light SehleParams push block. Keep in sync with the
+ * push-constant block in light-vertex.glsl / light-fragment.glsl. Distinct
+ * from the forward LightParams offsets below (SEHLE_VK_LIGHT_OFFSET_*) to avoid
+ * macro redefinition. */
+#define SEHLE_VK_LIGHT_APPLY_OFFSET_L2W_W2V_PROJECTION 0
+#define SEHLE_VK_LIGHT_APPLY_OFFSET_MAP_RPROJECTION 64
+#define SEHLE_VK_LIGHT_APPLY_OFFSET_VIEWPORTINV 128
+#define SEHLE_VK_LIGHT_APPLY_OFFSET_LIGHT_POS 144
+#define SEHLE_VK_LIGHT_APPLY_OFFSET_LIGHT_DIR 160
+#define SEHLE_VK_LIGHT_APPLY_OFFSET_AMBIENT 176
+#define SEHLE_VK_LIGHT_APPLY_OFFSET_DIFFUSE 192
+#define SEHLE_VK_LIGHT_APPLY_OFFSET_DIRECT 208
+#define SEHLE_VK_LIGHT_APPLY_OFFSET_POINT_ATTN 224
+#define SEHLE_VK_LIGHT_APPLY_OFFSET_SPOT_ATTN 240
+/* Total size of the light push-constant block (spot_attn end = 240 + 16). */
+#define SEHLE_VK_PUSH_LIGHT_SIZE 256
+
+/* Descriptor bindings for the light program's descriptor set (GBuffer
+ * samplers only; the per-light SehleParams live in push constants). */
+#define SEHLE_VK_LIGHT_BINDING_DEPTH 0
+#define SEHLE_VK_LIGHT_BINDING_NORMAL 1
+#define SEHLE_VK_LIGHT_BINDING_ALBEDO 2
+#define SEHLE_VK_LIGHT_BINDING_SPECULAR 3
+#define SEHLE_VK_LIGHT_NUM_SAMPLERS 4
+
 /* Create the shared descriptor set layout, pipeline layout and the frame/light/
  * object UBOs (buffers + memory + persistent mappings + descriptor set). */
 unsigned int sehle_vk_pipeline_layouts_create (SehleVkEngine *vk);
@@ -122,7 +154,8 @@ void sehle_vk_light_write (SehleVkEngine *vk, SehleRenderContext *ctx);
  * VK_NULL_HANDLE on failure (e.g. program not built).
  */
 VkPipeline sehle_vk_pipeline_get (SehleVkEngine *vk, SehleProgram *prog,
-	SehleVertexArray *va, VkRenderPass render_pass, unsigned int flags);
+	SehleVertexArray *va, VkRenderPass render_pass, unsigned int flags,
+	uint32_t color_attachment_count);
 
 /* ---------------------------------------------------------------------------
  * Uniform addressing
@@ -161,6 +194,7 @@ enum {
 	SEHLE_VK_UNIFORM_OBJECT  = 2,
 	SEHLE_VK_UNIFORM_PUSH    = 3,
 	SEHLE_VK_UNIFORM_SAMPLER = 4,
+	SEHLE_VK_UNIFORM_LIGHT_APPLY = 5,
 	/* Flags OR'd into the tier. */
 	SEHLE_VK_UNIFORM_CLIP_CORRECT = 8,  /* mat4: pre-multiply GL->Vulkan C      */
 	SEHLE_VK_UNIFORM_INV_CLIP     = 16  /* mat4: post-multiply inverse C^-1     */
@@ -174,6 +208,10 @@ enum {
  */
 unsigned int sehle_vk_uniform_resolve (SehleProgram *prog, const char *name,
 	unsigned int *tier, unsigned int *offset, unsigned int *components, unsigned int *stride);
+
+/* Non-zero when `prog` is a deferred light program (uses the light descriptor
+ * set layout + per-light SehleParams UBO rather than the material layout). */
+unsigned int sehle_vk_program_is_light (SehleProgram *prog);
 
 #ifdef __cplusplus
 };

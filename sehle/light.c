@@ -78,10 +78,19 @@ sehle_program_light_get_reference (SehleEngine *engine, unsigned int flags, unsi
 		num_splits);
 	SehleProgram *prog = sehle_engine_get_program (engine, c, 1, 2, SEHLE_LIGHT_NUM_UNIFORMS);
 	if (!sehle_resource_is_initialized (&prog->resource)) {
-		sehle_program_add_shader (prog, light_get_shader (engine, SEHLE_SHADER_VERTEX, flags, num_splits));
-		sehle_program_add_shader (prog, light_get_shader (engine, SEHLE_SHADER_FRAGMENT, flags, num_splits));
+		SehleShader *vs = light_get_shader (engine, SEHLE_SHADER_VERTEX, flags, num_splits);
+		SehleShader *fs = light_get_shader (engine, SEHLE_SHADER_FRAGMENT, flags, num_splits);
+		sehle_program_add_shader (prog, vs);
+		sehle_program_add_shader (prog, fs);
+		az_object_unref ((AZObject *) vs);
+		az_object_unref ((AZObject *) fs);
+#ifndef SEHLE_VULKAN
+		/* decodeGBuffer is #included directly by light-fragment.glsl under
+		 * Vulkan (single fragment shader per stage). */
 		SehleShader *shader = sehle_shader_fetch_from_file (engine, "decodeGBuffer.txt", SEHLE_SHADER_FRAGMENT);
 		sehle_program_add_shader (prog, shader);
+		az_object_unref ((AZObject *) shader);
+#endif
 		sehle_program_set_uniform_names (prog, 0, SEHLE_LIGHT_NUM_UNIFORMS, (const unsigned char **) uniform_names);
 	}
 	return prog;
@@ -124,6 +133,9 @@ static void
 light_implementation_init (SehleLightImplementation *impl)
 {
 	impl->renderable_impl.display = light_display;
+	/* Lights are not drawn with the material descriptor set: the deferred light
+	 * pass uses the engine's light descriptor set + per-light UBO. */
+	impl->material_impl.is_light = 1;
 }
 
 static void

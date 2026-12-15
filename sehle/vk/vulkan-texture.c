@@ -24,6 +24,7 @@ struct _SehleVkTexture {
 	VkImage image;
 	VkDeviceMemory memory;
 	VkImageView view;
+	VkImageView view_mip0; /* level 0 only, for render-target/framebuffer attachments */
 	VkSampler sampler;
 
 	/* Sampler dedup state. */
@@ -133,6 +134,7 @@ sehle_vk_texture_new_2d (SehleVkEngine *vk, uint32_t width, uint32_t height,
 	tex->image = VK_NULL_HANDLE;
 	tex->memory = VK_NULL_HANDLE;
 	tex->view = VK_NULL_HANDLE;
+	tex->view_mip0 = VK_NULL_HANDLE;
 	tex->sampler = VK_NULL_HANDLE;
 
 	VkImageCreateInfo info;
@@ -214,6 +216,7 @@ sehle_vk_texture_delete (SehleVkTexture *tex)
 	if (!tex) return;
 	SehleVkEngine *vk = tex->vk;
 	if (tex->sampler != VK_NULL_HANDLE) vkDestroySampler (vk->device, tex->sampler, NULL);
+	if (tex->view_mip0 != VK_NULL_HANDLE) vkDestroyImageView (vk->device, tex->view_mip0, NULL);
 	if (tex->view != VK_NULL_HANDLE) vkDestroyImageView (vk->device, tex->view, NULL);
 	if (tex->image != VK_NULL_HANDLE) vkDestroyImage (vk->device, tex->image, NULL);
 	if (tex->memory != VK_NULL_HANDLE) vkFreeMemory (vk->device, tex->memory, NULL);
@@ -544,6 +547,38 @@ sehle_vk_texture_view (SehleVkTexture *tex)
 	return tex->view;
 }
 
+VkImageView
+sehle_vk_texture_view_mip0 (SehleVkTexture *tex)
+{
+	/* Lazily create a single-mip view for render-target/framebuffer
+	 * attachments (VK_FRAMEBUFFER_CREATE requires levelCount == 1). */
+	if (tex->view_mip0 == VK_NULL_HANDLE) {
+		VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+		if (tex->depth) {
+			aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+			if (tex->format == VK_FORMAT_D24_UNORM_S8_UINT || tex->format == VK_FORMAT_D32_SFLOAT_S8_UINT) {
+				aspect |= VK_IMAGE_ASPECT_STENCIL_BIT;
+			}
+		}
+		VkImageViewCreateInfo view;
+		memset (&view, 0, sizeof (view));
+		view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+		view.image = tex->image;
+		view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+		view.format = tex->format;
+		view.subresourceRange.aspectMask = aspect;
+		view.subresourceRange.baseMipLevel = 0;
+		view.subresourceRange.levelCount = 1;
+		view.subresourceRange.baseArrayLayer = 0;
+		view.subresourceRange.layerCount = 1;
+		if (vkCreateImageView (tex->vk->device, &view, NULL, &tex->view_mip0) != VK_SUCCESS) {
+			fprintf (stderr, "SehleVulkan: vkCreateImageView (mip0) failed\n");
+			return VK_NULL_HANDLE;
+		}
+	}
+	return tex->view_mip0;
+}
+
 VkSampler
 sehle_vk_texture_sampler (SehleVkTexture *tex)
 {
@@ -554,4 +589,10 @@ VkFormat
 sehle_vk_texture_get_format (SehleVkTexture *tex)
 {
 	return tex->format;
+}
+
+unsigned int
+sehle_vk_texture_is_depth (SehleVkTexture *tex)
+{
+	return tex->depth;
 }

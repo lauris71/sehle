@@ -48,6 +48,10 @@ struct _SehleRenderTargetTexture {
 	unsigned int depth_channel : 4;
 	SehleTexture2D *texdepth;
 	unsigned int gl_rbuf_depth;
+	/* Vulkan: when set, the depth attachment is read-only (LOAD + write-disabled,
+	 * DEPTH_READ_ONLY_OPTIMAL) so a shared depth texture can be sampled by the
+	 * deferred light pass while still depth-testing. Set by _set_depth. */
+	unsigned int depth_read_only : 1;
 };
 
 struct _SehleRenderTargetTextureClass {
