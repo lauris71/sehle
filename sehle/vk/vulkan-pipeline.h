@@ -63,6 +63,7 @@ typedef struct _SehleRenderContext SehleRenderContext;
  *   light_dir      vec4[4]       @ 272
  *   point_attn     vec4[4]       @ 336
  *   spot_attn      vec4[4]       @ 400
+ *   n_lights       int           @ 464
  * ObjectParams (binding 2):
  *   as2s          mat4x3[32]     @ 0      (64 B each)
  *   o2v_array     mat4x3[128]    @ 2048   (64 B each)
@@ -82,6 +83,7 @@ typedef struct _SehleVkLightParams {
 	float light_dir[SEHLE_VK_MAX_LIGHTS][4];
 	float point_attn[SEHLE_VK_MAX_LIGHTS][4];
 	float spot_attn[SEHLE_VK_MAX_LIGHTS][4];
+	int n_lights;
 } SehleVkLightParams;
 
 typedef struct _SehleVkObjectParams {
@@ -140,6 +142,7 @@ VkPipeline sehle_vk_pipeline_get (SehleVkEngine *vk, SehleProgram *prog,
 #define SEHLE_VK_LIGHT_OFFSET_DIR 272
 #define SEHLE_VK_LIGHT_OFFSET_POINT_ATTN 336
 #define SEHLE_VK_LIGHT_OFFSET_SPOT_ATTN 400
+#define SEHLE_VK_LIGHT_OFFSET_N_LIGHTS 464
 
 /* Byte offsets into the push-constant range. o2v_projection (mat4) @ 0,
  * o2v (mat4x3) @ 64; material data follows at @ 128. */

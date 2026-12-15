@@ -31,6 +31,7 @@ typedef struct _SehleVkSwapchain SehleVkSwapchain;
 typedef struct _SehleVkRenderPass SehleVkRenderPass;
 typedef struct _SehleVkPipelineCache SehleVkPipelineCache;
 typedef struct _SehleVkPostProcess SehleVkPostProcess;
+typedef struct _SehleVkTexture SehleVkTexture;
 
 #ifndef SEHLE_VK_MAX_FRAMES_IN_FLIGHT
 #define SEHLE_VK_MAX_FRAMES_IN_FLIGHT 3
@@ -98,6 +99,13 @@ struct _SehleVkEngine {
 	VkDescriptorSet global_set;
 	SehleVkPipelineCache *pipeline_cache;
 	uint32_t push_constant_size;
+
+	/* Shared 1x1 white fallback texture (created lazily at init). */
+	SehleVkTexture *default_texture;
+
+	/* Descriptor set bound for the current draw: a material's private set when
+	 * drawing via sehle_material_bind, otherwise the engine global set. */
+	VkDescriptorSet current_material_set;
 
 	/* Frame recorder state (Phase 4). */
 	VkCommandBuffer command;

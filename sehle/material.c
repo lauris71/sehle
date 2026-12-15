@@ -17,6 +17,10 @@
 
 #include "material.h"
 
+#ifdef SEHLE_VULKAN
+#include <sehle/vk/vulkan-material.h>
+#endif
+
 static void material_class_init (SehleMaterialClass *klass);
 static void material_implementation_init (SehleMaterialImplementation *impl);
 static void material_instance_init (SehleMaterialImplementation *impl, SehleMaterialInstance *material);
@@ -67,13 +71,27 @@ material_instance_finalize (SehleMaterialImplementation *impl, SehleMaterialInst
 	for (unsigned int i = 0; i < inst->n_programs; i++) {
 		if (inst->programs[i]) az_object_unref (AZ_OBJECT(inst->programs[i]));
 	}
+#ifdef SEHLE_VULKAN
+	if (inst->vk) {
+		sehle_vk_material_delete (inst->vk);
+		inst->vk = NULL;
+	}
+#endif
 }
 
 void
 sehle_material_bind (SehleMaterialImplementation *impl, SehleMaterialInstance *inst, SehleRenderContext *ctx, unsigned int render_type)
 {
 	sehle_render_context_set_render_state (ctx, inst->state_flags);
+#ifdef SEHLE_VULKAN
+	if (ctx->engine->vk && !inst->vk) {
+		inst->vk = sehle_vk_material_new (ctx->engine->vk);
+	}
 	impl->bind (impl, inst, ctx, render_type);
+	if (inst->vk) ctx->engine->vk->current_material_set = sehle_vk_material_set (inst->vk);
+#else
+	impl->bind (impl, inst, ctx, render_type);
+#endif
 }
 
 void
@@ -108,6 +126,12 @@ sehle_material_release (SehleMaterialInstance *inst)
 			inst->programs[i] = NULL;
 		}
 	}
+#ifdef SEHLE_VULKAN
+	if (inst->vk) {
+		sehle_vk_material_delete (inst->vk);
+		inst->vk = NULL;
+	}
+#endif
 	inst->n_programs = 0;
 	inst->n_textures = 0;
 }

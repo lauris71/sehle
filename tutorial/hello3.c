@@ -1,4 +1,4 @@
-#define __HELLO2_C__
+#define __HELLO3_C__
 
 /*
  * Sehle tutorial 3
@@ -8,6 +8,7 @@
 
 #include <stdio.h>
 
+#include <az/az.h>
 #include <arikkei/arikkei-iolib.h>
 
 #include <elea/aabox.h>
@@ -33,6 +34,11 @@
 #include <sehle/vertex-buffer.h>
 
 #include <SDL2/SDL.h>
+
+#ifdef SEHLE_VULKAN
+#include <SDL2/SDL_vulkan.h>
+#include <sehle/render-target-texture.h>
+#endif
 
 typedef struct _TGAHeader TGAHeader;
 
@@ -82,13 +88,12 @@ read_texture(NRPixBlock *pxb, const char *filename)
     arikkei_munmap(cdata, csize);
 }
 
-
 /*
  * A helper function to create 20x20m ground platform
  */
 
 static void
-create_platform(SehleStaticMesh *mesh, SehleEngine *engine)
+create_platform(SehleStaticMesh *mesh, SehleEngine *engine, SehlematerialDNS **mat_out)
 {
     SehleVertexBuffer *vbuf = sehle_vertex_buffer_new(engine, "Platform", SEHLE_BUFFER_STATIC);
     sehle_vertex_buffer_setup_attrs(vbuf, 24, SEHLE_ATTRIBUTE_VERTEX, 3, SEHLE_ATTRIBUTE_NORMAL, 3, SEHLE_ATTRIBUTE_TEXCOORD0, 2, -1);
@@ -106,12 +111,15 @@ create_platform(SehleStaticMesh *mesh, SehleEngine *engine)
     sehle_index_buffer_unmap(ibuf);
     /* Assign created buffers to vertex array */
     SehleVertexArray *va = sehle_vertex_array_new_from_buffers(engine, (const uint8_t *) "HelloCube", vbuf, ibuf);
+    az_object_unref((AZObject *) vbuf);
+    az_object_unref((AZObject *) ibuf);
 
     az_instance_init_by_type(mesh, SEHLE_TYPE_STATIC_MESH);
     /* Bind static mesh to engine and set render layers */
     sehle_static_mesh_setup(mesh, engine, 1);
     /* Set up static mesh geometry and bounding box */
     sehle_static_mesh_set_vertex_array(mesh, va);
+    az_object_unref((AZObject *) va);
     elea_aabox3f_grow_p(&mesh->renderable_inst.bbox, &mesh->renderable_inst.bbox, &p0);
     elea_aabox3f_grow_p(&mesh->renderable_inst.bbox, &mesh->renderable_inst.bbox, &p1);
 
@@ -120,11 +128,11 @@ create_platform(SehleStaticMesh *mesh, SehleEngine *engine)
     sehle_material_dns_set_transparent(mat, 0, 0);
     SehleTexture2D *tex = sehle_engine_get_standard_texture(engine, SEHLE_TEXTURE_WHITE);
     sehle_material_dns_set_texture(mat, SEHLE_MATERIAL_DNS_MAP_DIFFUSE, tex);
-    SehleMaterialImplementation *mat_impl = SEHLE_MATERIAL_DNS_MATERIAL_IMPLEMENTATION;
+    *mat_out = mat;
 
     /* Add material slot to static mesh and set material */
     sehle_static_mesh_resize_materials(mesh, 1);
-    sehle_static_mesh_set_material(mesh, 0, mat_impl, &mat->material_inst);
+    sehle_static_mesh_set_material(mesh, 0, SEHLE_MATERIAL_DNS_MATERIAL_IMPLEMENTATION, &mat->material_inst);
     /*
      * Set up static mesh fragment
      * Fragments are simply parts of mesh with different slice of index buffer and material
@@ -183,23 +191,16 @@ create_sphere(SehleStaticMesh *mesh, SehleEngine *engine)
     mesh->frags[0].mat_idx = 0;
 }
 
-int
-main(int argc, const char **argv)
+#ifndef SEHLE_VULKAN
+static void
+setup_sdl()
 {
-    az_init();
-    /* Initialize SDL */
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) < 0) {
-        fprintf(stderr, "Cannot initialize SDL\n");
-        exit(1);
-    }
-    atexit(SDL_Quit);
     if (!SDL_GL_LoadLibrary(NULL)) {
         fprintf(stderr, "SDL_GL_LoadLibrary:%s\n", SDL_GetError());
     }
 
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
 
-    // Request an OpenGL 4.5 context (should be core)
     if (!SDL_GL_SetAttribute(SDL_GL_ACCELERATED_VISUAL, 1)) {
         fprintf(stderr, "SDL_GL_SetAttribute:%s\n", SDL_GetError());
     }
@@ -215,7 +216,7 @@ main(int argc, const char **argv)
     SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    window = SDL_CreateWindow("ShinYa", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, width, height, SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL);
+    window = SDL_CreateWindow("Sehle Tutorial 3", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, width, height, SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL);
     if (!window) {
         fprintf(stderr, "SDL_CreateWindow:%s\n", SDL_GetError());
     }
@@ -229,23 +230,71 @@ main(int argc, const char **argv)
     SDL_GL_GetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, &minor);
     fprintf(stderr, "OpenGL version %d.%d\n", major, minor);
     SDL_GL_SetSwapInterval(0);
+}
+#endif
+
+int
+main(int argc, const char **argv)
+{
+    az_init();
+    /* Initialize SDL */
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) < 0) {
+        fprintf(stderr, "Cannot initialize SDL\n");
+        exit(1);
+    }
+    atexit(SDL_Quit);
+
+#ifdef SEHLE_VULKAN
+    if (SDL_Vulkan_LoadLibrary(NULL) != 0) {
+        fprintf(stderr, "SDL_Vulkan_LoadLibrary:%s\n", SDL_GetError());
+        return 1;
+    }
+    window = SDL_CreateWindow("Sehle Tutorial 3", SDL_WINDOWPOS_UNDEFINED,
+        SDL_WINDOWPOS_UNDEFINED, width, height, SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN);
+    if (!window) {
+        fprintf(stderr, "SDL_CreateWindow:%s\n", SDL_GetError());
+        return 1;
+    }
+#else
+    setup_sdl();
+#endif
 
     /* 
      * Create sehle engine and ensure it is running
      */
     SehleEngine *engine = sehle_engine_new();
+#ifdef SEHLE_VULKAN
+    if (!engine->vk) {
+        fprintf(stderr, "Vulkan backend unavailable\n");
+        return 1;
+    }
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+    if (!SDL_Vulkan_CreateSurface(window, sehle_engine_get_vk_instance(engine), &surface)) {
+        fprintf(stderr, "SDL_Vulkan_CreateSurface:%s\n", SDL_GetError());
+        return 1;
+    }
+    if (!sehle_engine_setup_surface(engine, surface)) {
+        fprintf(stderr, "sehle_engine_setup_surface failed\n");
+        return 1;
+    }
+#else
     sehle_engine_ensure_started(engine);
     if (!engine->running) {
         fprintf (stderr, "main:Cannot start sehle engine (invalid/missing OpenGL context?)");
         exit(1);
     }
+#endif
 
     /*
-     * Create a render target for drawing into vieport
+     * Create a render target for drawing into viewport/offscreen
      * It has to be resized manually when window size changes
      * Later we bind appropriate event for this
      */
-    SehleRenderTarget *tgt = sehle_render_target_new_viewport(engine, 800, 600);
+#ifdef SEHLE_VULKAN
+    SehleRenderTarget *tgt = (SehleRenderTarget *) sehle_render_target_texture_new(engine, width, height, SEHLE_TEXTURE_RGBA, SEHLE_TEXTURE_U8, 1, 0);
+#else
+    SehleRenderTarget *tgt = sehle_render_target_new_viewport(engine, width, height);
+#endif
 
     /*
      * Create render context
@@ -260,48 +309,7 @@ main(int argc, const char **argv)
     sehle_render_context_set_target (&ctx, tgt);
     sehle_render_context_set_viewport (&ctx, 0, 0, width, height);
     
-#if 0
-    /*
-     * Create geometry
-     *
-     * First we create vertex and index buffers and map these to CPU memory
-     * 
-     * Vertex buffer has the following layout:
-     *   Vertex: 3 floats
-     *   Normal: 3 floats
-     *   TexCoord: 2 floats
-     *   Color: 4 floats
-     */
-    SehleVertexBuffer *vbuf = sehle_vertex_buffer_new(engine, "HelloCube", SEHLE_BUFFER_STATIC);
-    sehle_vertex_buffer_setup_attrs(vbuf, 24, SEHLE_ATTRIBUTE_VERTEX, 3, SEHLE_ATTRIBUTE_NORMAL, 3, SEHLE_ATTRIBUTE_TEXCOORD0, 2, SEHLE_ATTRIBUTE_COLOR, 4, -1);
-    SehleIndexBuffer *ibuf = sehle_index_buffer_new(engine, "HelloCube", SEHLE_BUFFER_STATIC);
-    sehle_index_buffer_resize(ibuf, 36);
-    float *vertices = sehle_vertex_buffer_map(vbuf, SEHLE_BUFFER_WRITE);
-    uint32_t *indices = sehle_index_buffer_map(ibuf, SEHLE_BUFFER_WRITE);
-    /*
-     * Generate unit cube using Elea
-     */
-    EleaVec3f p0 = {-1, -1, -1};
-    EleaVec3f p1 = {1, 1, 1};
-    elea_generate_box(vertices, 12 * 4, vertices + 3, 12 * 4, vertices + 6, 12 * 4, indices, &p0, &p1, 1);
-    /*
-     * The cube generator did not assign colors so we have to do that manually
-     */
-    for (int i = 0; i < 24; i++) {
-        float *v = vertices + 12 * i;
-        float x = v[0];
-        float y = v[1];
-        float z = v[2];
-        v[8 + 0] = (z + 1) / 2;
-        v[8 + 1] = (y + 1) / 2;
-        v[8 + 2] = (x + 1) / 2;
-        v[8 + 3]  = 1;
-    }
-    sehle_vertex_buffer_unmap(vbuf);
-    sehle_index_buffer_unmap(ibuf);
-#endif
     /* Assign created buffers to vertex array */
-    //SehleVertexArray *va = sehle_vertex_array_new_from_buffers(engine, (const uint8_t *) "HelloCube", vbuf, ibuf);
     SehleVertexArray *va = sehle_engine_get_standard_geometry (engine, SEHLE_GEOMETRY_UNIT_CUBE_OUTSIDE);
 
     /*
@@ -322,6 +330,7 @@ main(int argc, const char **argv)
     sehle_static_mesh_setup(&mesh, engine, 1);
     /* Set up static mesh geometry and bounding box */
     sehle_static_mesh_set_vertex_array(&mesh, va);
+    az_object_unref((AZObject *) va);
     elea_aabox3f_set_values(&mesh.renderable_inst.bbox, -2, -2, -2, 2, 2, 2);
 
     sehle_renderable_list_add_child(&list, SEHLE_STATIC_MESH_RENDERABLE_IMPLEMENTATION, &mesh.renderable_inst);
@@ -333,34 +342,34 @@ main(int argc, const char **argv)
      * advanced MaterialDNS (Diffuse/Normal/Specular)
      */
 
-    SehlematerialDNS *mat = sehle_material_dns_new(engine);
-    sehle_material_dns_set_has_colors(mat, 0);
-    sehle_material_dns_set_transparent(mat, 0, 0);
+    SehlematerialDNS *cube_mat = sehle_material_dns_new(engine);
+    sehle_material_dns_set_has_colors(cube_mat, 0);
+    sehle_material_dns_set_transparent(cube_mat, 0, 0);
 
     NRPixBlock pxb;
     read_texture(&pxb, "ab_crate_a.tga");
     SehleTexture2D *tex = sehle_texture_2d_new(engine, (const uint8_t *) "Crate diffuse");
     sehle_texture_2d_set_pixels_from_pixblock(tex, &pxb);
-    sehle_material_dns_set_texture(mat, SEHLE_MATERIAL_DNS_MAP_DIFFUSE, tex);
+    sehle_material_dns_set_texture(cube_mat, SEHLE_MATERIAL_DNS_MAP_DIFFUSE, tex);
     nr_pixblock_release(&pxb);
 
     read_texture(&pxb, "ab_crate_a_nm.tga");
     tex = sehle_texture_2d_new(engine, (const uint8_t *) "Crate normal");
     sehle_texture_2d_set_pixels_from_pixblock(tex, &pxb);
-    sehle_material_dns_set_texture(mat, SEHLE_MATERIAL_DNS_MAP_NORMAL, tex);
+    sehle_material_dns_set_texture(cube_mat, SEHLE_MATERIAL_DNS_MAP_NORMAL, tex);
     nr_pixblock_release(&pxb);
 
     read_texture(&pxb, "ab_crate_a_sm.tga");
     tex = sehle_texture_2d_new(engine, (const uint8_t *) "Crate specular");
     sehle_texture_2d_set_pixels_from_pixblock(tex, &pxb);
-    sehle_material_dns_set_texture(mat, SEHLE_MATERIAL_DNS_MAP_SPECULAR, tex);
+    sehle_material_dns_set_texture(cube_mat, SEHLE_MATERIAL_DNS_MAP_SPECULAR, tex);
     nr_pixblock_release(&pxb);
 
     SehleMaterialImplementation *mat_impl = SEHLE_MATERIAL_DNS_MATERIAL_IMPLEMENTATION;
 
     /* Add material slot to static mesh and set material */
     sehle_static_mesh_resize_materials(&mesh, 1);
-    sehle_static_mesh_set_material(&mesh, 0, mat_impl, &mat->material_inst);
+    sehle_static_mesh_set_material(&mesh, 0, mat_impl, &cube_mat->material_inst);
     /*
      * Set up static mesh fragment
      * Fragments are simply parts of mesh with different slice of index buffer and material
@@ -373,7 +382,8 @@ main(int argc, const char **argv)
 
     /* Create plafrom with helper function */
     SehleStaticMesh platform;
-    create_platform(&platform, engine);
+    SehlematerialDNS *platform_mat = NULL;
+    create_platform(&platform, engine, &platform_mat);
     sehle_renderable_list_add_child(&list, SEHLE_STATIC_MESH_RENDERABLE_IMPLEMENTATION, &platform.renderable_inst);
 
     //SehleStaticMesh sphere;
@@ -454,7 +464,15 @@ main(int argc, const char **argv)
     double start = arikkei_get_time();
     double time, x, y;
     unsigned int alive = 1;
+    unsigned int n_frames = 0;
+    unsigned int max_frames = 0;
+    {
+        const char *tf = getenv("SEHLE_TEST_FRAMES");
+        if (tf) max_frames = (unsigned int) atoi(tf);
+    }
     while (alive) {
+        if (max_frames && n_frames >= max_frames) { alive = 0; break; }
+        n_frames += 1;
         SDL_Event evt;
         SDL_PollEvent(&evt);
         switch (evt.type) {
@@ -469,6 +487,12 @@ main(int argc, const char **argv)
             case SDL_KEYDOWN:
                 if (evt.key.keysym.sym == SDLK_ESCAPE) {
                     alive = 0;
+                } else if (evt.key.keysym.sym == SDLK_1) {
+                    dirl_inst.light_inst.renderable_inst.layer_mask ^= 0xffff;
+                } else if (evt.key.keysym.sym == SDLK_2) {
+                    point_inst.light_inst.renderable_inst.layer_mask ^= 0xffff;
+                } else if (evt.key.keysym.sym == SDLK_3) {
+                    spot_inst.light_inst.renderable_inst.layer_mask ^= 0xffff;
                 }
                 break;
             case SDL_KEYUP:
@@ -490,6 +514,9 @@ main(int argc, const char **argv)
                          * Resize render context
                          */
                         sehle_render_context_set_viewport(&ctx, 0, 0, width, height);
+#ifdef SEHLE_VULKAN
+                        sehle_engine_update_surface(engine, surface);
+#endif
                         break;
                 }
                 break;
@@ -532,14 +559,42 @@ main(int argc, const char **argv)
         sehle_render_context_render (&ctx, SEHLE_STAGE_FORWARD, SEHLE_RENDER_FORWARD, 1, 0);
         /* Clean up context */
         sehle_render_context_finish_frame(&ctx);
-        
+
+#ifdef SEHLE_VULKAN
+        sehle_engine_present_render_target(engine, tgt);
+#else
         SDL_GL_SwapWindow(window);
+#endif
     }
 
+#ifdef SEHLE_VULKAN
+    sehle_engine_wait_idle(engine);
+#endif
+
+    /* Release scene objects so their Vulkan/GL resources are freed. */
+    sehle_render_context_release(&ctx);
+    sehle_renderable_list_clear(&list);
+    sehle_renderable_list_release(&list);
+    az_instance_finalize_by_type(&platform, SEHLE_TYPE_STATIC_MESH);
+    az_instance_finalize_by_type(&mesh, SEHLE_TYPE_STATIC_MESH);
+    sehle_material_dns_delete(platform_mat);
+    sehle_material_dns_delete(cube_mat);
+    sehle_light_release(&dirl_inst.light_inst);
+    sehle_light_release(&point_inst.light_inst);
+    sehle_light_release(&spot_inst.light_inst);
+    az_instance_finalize((AZImplementation *) &dirl_impl, &dirl_inst);
+    az_instance_finalize((AZImplementation *) &point_impl, &point_inst);
+    az_instance_finalize((AZImplementation *) &spot_impl, &spot_inst);
+
+#ifdef SEHLE_VULKAN
+    az_object_unref((AZObject *) tgt);
+#endif
     sehle_engine_delete(engine);
 
     SDL_DestroyWindow(window);
+#ifndef SEHLE_VULKAN
     SDL_GL_DeleteContext(gl_context);
+#endif
     SDL_Quit();
 
     return 0;

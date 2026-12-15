@@ -18,6 +18,7 @@
 
 #include <sehle/vk/vulkan-pipeline.h>
 #include <sehle/vk/vulkan-shader.h>
+#include <sehle/vk/vulkan-material.h>
 
 typedef struct _PipelineEntry {
 	VkPipeline pipeline;
@@ -188,31 +189,9 @@ sehle_vk_pipeline_layouts_create (SehleVkEngine *vk)
 		return 0;
 	}
 
-	VkDescriptorBufferInfo frame_info = { vk->frame_buffer, 0, sizeof (SehleVkFrameParams) };
-	VkDescriptorBufferInfo light_info = { vk->light_buffer, 0, sizeof (SehleVkLightParams) };
-	VkDescriptorBufferInfo object_info = { vk->object_buffer, 0, sizeof (SehleVkObjectParams) };
-
-	VkWriteDescriptorSet writes[3];
-	memset (writes, 0, sizeof (writes));
-	writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-	writes[0].dstSet = vk->global_set;
-	writes[0].dstBinding = SEHLE_VK_BINDING_FRAME;
-	writes[0].descriptorCount = 1;
-	writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-	writes[0].pBufferInfo = &frame_info;
-	writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-	writes[1].dstSet = vk->global_set;
-	writes[1].dstBinding = SEHLE_VK_BINDING_LIGHT;
-	writes[1].descriptorCount = 1;
-	writes[1].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-	writes[1].pBufferInfo = &light_info;
-	writes[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-	writes[2].dstSet = vk->global_set;
-	writes[2].dstBinding = SEHLE_VK_BINDING_OBJECT;
-	writes[2].descriptorCount = 1;
-	writes[2].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-	writes[2].pBufferInfo = &object_info;
-	vkUpdateDescriptorSets (vk->device, 3, writes, 0, NULL);
+	if (!sehle_vk_material_init (vk)) return 0;
+	sehle_vk_material_write_defaults (vk, vk->global_set);
+	vk->current_material_set = vk->global_set;
 
 	vk->pipeline_cache = (SehleVkPipelineCache *) calloc (1, sizeof (SehleVkPipelineCache));
 	return 1;
@@ -244,6 +223,7 @@ sehle_vk_pipeline_layouts_destroy (SehleVkEngine *vk)
 		vkDestroyDescriptorSetLayout (vk->device, vk->descriptor_set_layout, NULL);
 		vk->descriptor_set_layout = VK_NULL_HANDLE;
 	}
+	sehle_vk_material_shutdown (vk);
 }
 
 float *
@@ -344,6 +324,7 @@ sehle_vk_light_write (SehleVkEngine *vk, SehleRenderContext *ctx)
 		pattn[0] = light->info.point_attn[0]; pattn[1] = light->info.point_attn[1];
 		sattn[0] = light->info.spot_attn[0]; sattn[1] = light->info.spot_attn[1]; sattn[2] = light->info.spot_attn[2];
 	}
+	params->n_lights = (int) n;
 }
 
 /* ---------------------------------------------------------------------------
@@ -659,6 +640,7 @@ sehle_vk_uniform_resolve (SehleProgram *prog, const char *name, unsigned int *ti
 	if (!strcmp (name, "light_dir")) { *tier = SEHLE_VK_UNIFORM_LIGHT; *offset = SEHLE_VK_LIGHT_OFFSET_DIR; *components = 3; *stride = 4; return 1; }
 	if (!strcmp (name, "point_attn")) { *tier = SEHLE_VK_UNIFORM_LIGHT; *offset = SEHLE_VK_LIGHT_OFFSET_POINT_ATTN; *components = 2; *stride = 4; return 1; }
 	if (!strcmp (name, "spot_attn")) { *tier = SEHLE_VK_UNIFORM_LIGHT; *offset = SEHLE_VK_LIGHT_OFFSET_SPOT_ATTN; *components = 3; *stride = 4; return 1; }
+	if (!strcmp (name, "n_lights")) { *tier = SEHLE_VK_UNIFORM_LIGHT; *offset = SEHLE_VK_LIGHT_OFFSET_N_LIGHTS; *components = 1; *stride = 1; return 1; }
 
 	/* Material push constants. */
 	if (!strcmp (name, "diffuse")) { *tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_PUSH_OFFSET_MATERIAL + 0; *components = 4; *stride = 4; return 1; }

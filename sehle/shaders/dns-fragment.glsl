@@ -58,6 +58,7 @@ mat3 findTangentSpace (vec3 vEye, vec3 nEyeNormalized, vec2 tCoord);
 #ifdef FORWARD
 #define NUM_LIGHTS 4
 uniform vec3 global_ambient;
+uniform int n_lights;
 uniform vec3 light_ambient[NUM_LIGHTS];
 uniform vec3 light_diffuse[NUM_LIGHTS];
 uniform vec3 light_direct[NUM_LIGHTS];
@@ -193,7 +194,7 @@ lighting (vec3 normal, vec4 materialDiffuse, float ambientfactor, vec4 specular,
 
 	vec3 diffuse_light = global_ambient;
 	vec3 specular_light = vec3(0, 0, 0);
-	for (int light = 0; light < 3; light++) {
+	for (int light = 0; light < n_lights; light++) {
 		vec3 v2l = light_pos[light].xyz - light_pos[light].w * interpolatedVertexEye;
 		vec3 v2l_norm = normalize (v2l);
 

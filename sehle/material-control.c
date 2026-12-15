@@ -24,6 +24,10 @@
 
 #include "material-control.h"
 
+#ifdef SEHLE_VULKAN
+#include <sehle/vk/vulkan-material.h>
+#endif
+
 static SehleShader *
 control_get_shader (SehleEngine *engine, unsigned int shader_type, unsigned int flags, unsigned int n_lights)
 {
@@ -127,6 +131,12 @@ material_control_bind (SehleMaterialImplementation *impl, SehleMaterialInstance 
 	}
 	SehleProgram *prog = mctrl->material_inst.programs[0];
 	sehle_render_context_set_program (ctx, prog);
+
+#ifdef SEHLE_VULKAN
+	if (mctrl->material_inst.vk) {
+		sehle_vk_material_set_sampler (mctrl->material_inst.vk, SEHLE_VK_SAMPLER_COLOR, mctrl->material_inst.textures[0]);
+	}
+#endif
 	sehle_program_setUniform4fv (prog, SEHLE_PROGRAM_CONTROL_DIFFUSE, 1, mctrl->color.c);
 	sehle_program_setUniform1f (prog, SEHLE_PROGRAM_CONTROL_OPACITY, mctrl->opacity);
 	if (mctrl->program_flags & SEHLE_PROGRAM_CONTROL_HAS_TEXTURE) {

@@ -21,10 +21,12 @@ choose_surface_format (SehleVkEngine *vk, VkSurfaceKHR surface)
 		vkGetPhysicalDeviceSurfaceFormatsKHR (vk->physical_device, surface, &count, formats);
 
 		VkSurfaceFormatKHR chosen = formats[0];
-		/* Prefer B8G8R8A8/SRGB (MoltenVK's native surface); fall through to the
-		 * first reported format otherwise. */
+		/* Prefer B8G8R8A8/SRGB (MoltenVK's native surface): the sRGB format
+		 * performs the linear->sRGB encode on the final color write, matching
+		 * GL's GL_FRAMEBUFFER_SRGB when presenting. A UNORM swapchain would
+		 * store linear values verbatim and render noticeably darker. */
 		for (uint32_t i = 0; i < count; i++) {
-			if (formats[i].format == VK_FORMAT_B8G8R8A8_UNORM &&
+			if (formats[i].format == VK_FORMAT_B8G8R8A8_SRGB &&
 				formats[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
 				chosen = formats[i];
 				break;
@@ -35,7 +37,7 @@ choose_surface_format (SehleVkEngine *vk, VkSurfaceKHR surface)
 	}
 
 	VkSurfaceFormatKHR fallback;
-	fallback.format = VK_FORMAT_B8G8R8A8_UNORM;
+	fallback.format = VK_FORMAT_B8G8R8A8_SRGB;
 	fallback.colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
 	return fallback;
 }

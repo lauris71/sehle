@@ -83,6 +83,8 @@ sehle_vk_frame_begin (SehleVkEngine *vk, SehleRenderTarget *tgt,
 	vk->framebuffer_height = tgt->height;
 	vk->in_render_pass = 1;
 	vk->push_size = 0;
+	/* Non-material draws fall back to the engine global set. */
+	vk->current_material_set = vk->global_set;
 }
 
 void
@@ -136,8 +138,10 @@ sehle_vk_draw_indexed (SehleEngine *engine, SehleVertexArray *va,
 	VkCommandBuffer cmd = vk->command;
 
 	vkCmdBindPipeline (cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+	VkDescriptorSet material_set = (vk->current_material_set != VK_NULL_HANDLE)
+		? vk->current_material_set : vk->global_set;
 	vkCmdBindDescriptorSets (cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk->pipeline_layout,
-		0, 1, &vk->global_set, 0, NULL);
+		0, 1, &material_set, 0, NULL);
 
 	if (vk->push_size > 0) {
 		vkCmdPushConstants (cmd, vk->pipeline_layout,

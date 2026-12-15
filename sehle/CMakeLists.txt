@@ -13,6 +13,7 @@ if(SEHLE_BACKEND_VULKAN)
 		vk/vulkan-pipeline.c vk/vulkan-pipeline.h
 		vk/vulkan-record.c vk/vulkan-record.h
 		vk/vulkan-post-process.c vk/vulkan-post-process.h
+		vk/vulkan-material.c vk/vulkan-material.h
 	)
 else()
 	set(VK_BACKEND_SOURCES)

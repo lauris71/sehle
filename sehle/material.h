@@ -11,6 +11,10 @@ typedef struct _SehleMaterialInstance SehleMaterialInstance;
 typedef struct _SehleMaterialImplementation SehleMaterialImplementation;
 typedef struct _SehleMaterialClass SehleMaterialClass;
 
+#ifdef SEHLE_VULKAN
+typedef struct _SehleVkMaterial SehleVkMaterial;
+#endif
+
 #define SEHLE_TYPE_MATERIAL (sehle_material_get_type ())
 #define SEHLE_MATERIAL(m) ((SehleMaterialInstance *) (m))
 
@@ -60,6 +64,11 @@ struct _SehleMaterialInstance {
 	/* Programs */
 	unsigned int n_programs;
 	SehleProgram *programs[8];
+#ifdef SEHLE_VULKAN
+	/* Private Vulkan descriptor set (UBO links + samplers). NULL until the
+	 * material is first bound under the Vulkan backend. */
+	SehleVkMaterial *vk;
+#endif
 };
 
 struct _SehleMaterialImplementation {

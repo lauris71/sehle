@@ -27,6 +27,10 @@
 
 #include "material-dns.h"
 
+#ifdef SEHLE_VULKAN
+#include <sehle/vk/vulkan-material.h>
+#endif
+
 static SehleShader *
 dns_get_shader (SehleEngine *engine, unsigned int shader_type, unsigned int flags, unsigned int output)
 {
@@ -73,6 +77,7 @@ static const char *uniforms[] = {
 	"global_ambient",
 	"light_ambient", "light_diffuse", "light_direct",
 	"light_pos", "light_dir", "point_attn", "spot_attn",
+	"n_lights",
 	"as2s"
 };
 
@@ -196,6 +201,18 @@ material_dns_bind (SehleMaterialImplementation *impl, SehleMaterialInstance *ins
 	SehleProgram *prog = dns->material_inst.programs[pidx];
 	sehle_render_context_set_program (ctx, prog);
 
+#ifdef SEHLE_VULKAN
+	/* Update the material's descriptor set samplers (deduped; steady state is
+	 * a no-op). Absent textures fall back to the shared white texture. */
+	if (dns->material_inst.vk) {
+		SehleVkMaterial *m = dns->material_inst.vk;
+		sehle_vk_material_set_sampler (m, SEHLE_VK_SAMPLER_COLOR, dns->material_inst.textures[SEHLE_MATERIAL_DNS_MAP_DIFFUSE]);
+		sehle_vk_material_set_sampler (m, SEHLE_VK_SAMPLER_NORMAL, dns->material_inst.textures[SEHLE_MATERIAL_DNS_MAP_NORMAL]);
+		sehle_vk_material_set_sampler (m, SEHLE_VK_SAMPLER_SPECULAR, dns->material_inst.textures[SEHLE_MATERIAL_DNS_MAP_SPECULAR]);
+		sehle_vk_material_set_sampler (m, SEHLE_VK_SAMPLER_AMBIENT, dns->material_inst.textures[SEHLE_MATERIAL_DNS_MAP_AMBIENT]);
+	}
+#endif
+
 #ifndef SEHLE_VULKAN
 	/* Vulkan: clip_plane (FrameParams) and light data (LightParams UBO) are
 	 * written once per frame by sehle_render_context_render; only per-material
@@ -234,6 +251,7 @@ material_dns_bind (SehleMaterialImplementation *impl, SehleMaterialInstance *ins
 		/* Light colors (per-frame in Vulkan; written into LightParams UBO by
 		 * sehle_render_context_render). */
 		sehle_program_setUniform3fv (prog, SEHLE_PROGRAM_DN_GLOBAL_AMBIENT, 1, ctx->global_ambient.c);
+		sehle_program_setUniform1i (prog, SEHLE_PROGRAM_DNS_N_LIGHTS, (int) ctx->numlights);
 		EleaVec3f light_colors[4];
 		memset (light_colors, 0, sizeof light_colors);
 		for (unsigned int i = 0; i < ctx->numlights; i++) {
