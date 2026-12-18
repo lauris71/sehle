@@ -49,9 +49,13 @@ struct _SehleRenderTargetTexture {
 	SehleTexture2D *texdepth;
 	unsigned int gl_rbuf_depth;
 	/* Vulkan: when set, the depth attachment is read-only (LOAD + write-disabled,
-	 * DEPTH_READ_ONLY_OPTIMAL) so a shared depth texture can be sampled by the
-	 * deferred light pass while still depth-testing. Set by _set_depth. */
+	 * DEPTH_STENCIL_READ_ONLY_OPTIMAL) so a shared depth texture can be sampled by
+	 * the deferred light / density pass while still depth-testing. Set by _set_depth. */
 	unsigned int depth_read_only : 1;
+	/* Vulkan: write depth this pass but leave it in
+	 * DEPTH_STENCIL_READ_ONLY_OPTIMAL afterwards so it can be sampled later
+	 * (shadow maps). The subpass attachment reference remains the write layout. */
+	unsigned int depth_sample : 1;
 };
 
 struct _SehleRenderTargetTextureClass {
@@ -70,6 +74,15 @@ SehleRenderTargetTexture *sehle_render_target_texture_new_full (SehleEngine *eng
 /* These create FLOAT24 DEPTH_STENCIL depth texture or renderbuffer */
 SehleRenderTargetTexture *sehle_render_target_texture_new (SehleEngine *engine, unsigned int width, unsigned int height, unsigned int texture_format, unsigned int channel_format, unsigned int has_depth, unsigned int has_depth_texture);
 SehleRenderTargetTexture *sehle_render_target_texture_new_tex (SehleEngine *engine, SehleTexture2D *texture, unsigned int has_depth, unsigned int has_depth_texture);
+
+/*
+ * Depth-only shadow map target: no color attachment, depth written (CLEAR/STORE)
+ * into `depth_texture` (or a new D24 depth texture when NULL) and left in the
+ * read-only depth layout so a later light pass can sample it. The texture is
+ * referenced (caller may release its own reference). Use
+ * sehle_render_target_texture_get_depth to obtain the result later.
+ */
+SehleRenderTargetTexture *sehle_render_target_texture_new_depth (SehleEngine *engine, unsigned int width, unsigned int height, SehleTexture2D *depth_texture);
 
 /* Get new reference to texture or NULL if not present */
 SehleTexture2D *sehle_render_target_texture_get_color (SehleRenderTargetTexture *ttex);

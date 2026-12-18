@@ -551,4 +551,86 @@ Not needed for tutorial 1; each is its own step with its own render pass:
   - Verified: tutorial 2 renders the forward-lit platform + cube with **zero
     validation errors/leaks** (one benign "attribute 2 not consumed" warning,
     expected for the no-texture variant); GL build/tutorial unchanged.
-- Phase 6 —
+- Phase 6 — Shadow-mapping prepass (replaces re-entrant render_shadow)
+
+  The legacy shadow path (`light::render` → `render_shadow` mid-pass, `light-directional.c`
+  `directional_light_render`) briefly pauses the current render pass to generate a shadow
+  map, then re-binds and continues. That is a GL-specific pattern: it works because GL
+  implicitly serializes state, but it is illegal in Vulkan (self-modifying a command buffer
+  mid-recording). The fix is a first-class shadow **prepass**:
+
+  - `display` (CPU-only) collects the visible lights and, for each shadow-casting light,
+    fills a `SehleShadowRequest` describing the shadow passes: one per cascade (directional),
+    cone (spot), or cube face (point). The light's `render_shadow` method becomes a pure
+    "describe" step — it computes matrices and appends sub-passes; it does not record or
+    submit anything. Execution is delegated to the light's implementation knowledge via the
+    pass list, but recording is centralized.
+  - `sehle_render_context_render_shadows` iterates the sub-passes generically and records
+    depth-only passes, submitting them **before** the gbuffer/light passes record. The light
+    pass then only samples an already-written, already-laid-out depth texture (read-only
+    depth layout).
+  - Density (`stained-glass`/smoke) is a **separate** sub-pass sharing the written shadow
+    depth read-only — never combined with the depth write. Pass A writes depth (loadOp=CLEAR);
+    pass B loads that depth (`DEPTH_STENCIL_READ_ONLY_OPTIMAL`, depth-test no-write) into a
+    target with a density **color** attachment (cleared, additive). `SehleShadowPass.density`
+    flags this. The split means a depth-only light needs no color state at all.
+  - This matches the existing `scene-renderer.c` `ctx_sb` inline shadow loop; that loop is
+    hoisted into the prepass so it also runs on Vulkan.
+
+  Step list (each keeps the project buildable):
+
+  1. `SEHLE_STAGE_SHADOW` stage bit + `SehleShadowRequest`/`SehleShadowPass` (pass-list form)
+     + context request list. **Done.**
+  2. Depth-bias render flag (`SEHLE_DEPTH_BIAS`) replacing the hard-coded `glPolygonOffset`
+     in `render_context_render_shadow`; wire to Vulkan `depthBias*` pipeline state.
+  3. Depth-only shadow render target (`render-target-texture` with no color attachment,
+     final depth layout `DEPTH_STENCIL_READ_ONLY_OPTIMAL`); optional density color target
+     sharing the same depth view (read-only). **Done** (`sehle_render_target_texture_new_depth`,
+     `depth_sample` flag; `sehle_vk_render_target_configure` gains a `depth_sample` final-layout
+     mode distinct from the subpass `read_only_depth` reference). Note: the initial layout is
+     still UNDEFINED on a depth-only pass with CLEAR; the shared-density path uses
+     `read_only_depth=1` + `depth_sample=0` (the read-only final layout covers both).
+  4. `sehle_render_context_render_shadows()` iteration over `passes[]` (pure pass).
+     **Done** — iterates each request's `passes[]` with a dedicated scratch `SehleRenderContext`
+     (so the main render list is untouched): set view/target/viewport, `begin_frame(depth)`,
+     `display_frame(caster root)`, `render_shadow` (depth+bias); optional density sub-pass when
+     `pass->density && density_target`. One Vulkan submit per begin/finish pair. The caster root
+     (usually the same scene root as the main `display_frame`) is passed to `_render_shadows`
+     as an argument, not per-light; request keeps `caster_mask`/`caster_stages` + optional
+     `density_target`. Density still needs a target to be supplied by the light/pool (step 6).
+  5. Rewire `light_display`/`render_shadow` to fill pass lists; delete the
+     re-entrant `render_shadow`+`bind` bailout in `directional_light_render`.
+     **Done** — `SehleLight` gained `shadow_mask` (0 = no shadow; user-set caster layer mask) and
+     `shadow_stages` (default SOLID|TRANSPARENT). `light_display` schedules at STAGE_SHADOW via the
+     repurposed `render_shadow` vfunc (CPU-only "describe+schedule", never called from `::render`).
+     `directional_light_render` no longer renders mid-pass; it only samples the pre-written shadow. The
+     directional `dirl_render_shadow` owns a per-light depth-only target (`sehle_render_target_texture_new_depth`),
+     computes CSM splits (camera-frustum bbox in light space + log split factors, self-contained adaptation of
+     `scene-renderer.c`), fills one pass per cascade with quadrant viewports, and schedules the request. The
+     re-entrant block is removed. Point/spot `render_shadow` impls are still TODO (no callers yet).
+  6. Port `scene-renderer.c`'s inline shadow loop onto the prepass. **Done** — `ctx_sb` shadow
+     context removed; `sehle_scene_renderer_render_colors` now runs
+     `shadow_begin → display_frame(LIGHTS, STAGE_SHADOW) → render_shadows(impl, inst)` before the
+     gbuffer pass. `sehle_scene_renderer_render_directional_shadow` (and its duplicated CSM split
+     math) deleted; the split math now lives in `dirl_render_shadow`. Shadow storage is resolved
+     per-light via the new `SehleLightImplementation.get_shadow_texture` provider vfunc (NULL →
+     private per-light depth target via `sehle_light_get_shadow_texture`), so the scene renderer no
+     longer owns a shadow pool at sehle level. Reflection (mirror) targets are deferred to a later
+     phase: they will live in a scene-renderer support pool as independent color+depth targets,
+     sized with set limits and driven by an occlusion-query prepass between gbuffer and
+     lighting/transparent.
+  7. Validate GL + Vulkan; add a minimal shadow smoke test. **Partially done** — GL + Vulkan build
+     clean and hello2/3/4 run with zero validation errors; the shadow prepass is dormant (default
+     `shadow_mask = 0`, no tutorial exercises shadow casting yet), so an end-to-end shadow smoke
+     test is TODO once point/spot and the light-pass shadow *sampling* (shadowSampler/densitySampler
+     descriptor write under Vulkan) are wired.
+
+  Texture strategy: a fixed shadow **pool** provided by the high-level engine via the
+  `get_shadow_texture` vfunc (atlas/pool); the light falls back to a private per-light depth
+  target when the vfunc is absent. The engine is single-in-flight today (`vkWaitForFences` at
+  frame end), so no per-frame double-buffering is needed yet — grow the pool to N frames when
+  N-frame pipelining lands. CSM splits may later become a `texture2DArray` (one split per layer).
+
+  Cheap trims for later: per-light/per-scene dirty flags (skip static shadow re-render),
+  per-split caster culling, cached caster index ranges, priority + max-distance cutoff, and
+  front-face culling instead of depth bias on closed casters.

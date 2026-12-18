@@ -152,7 +152,7 @@ render_target_deferred_build_vk (SehleRenderTargetDeferred *deftgt)
 		deftgt->render_target.width, deftgt->render_target.height,
 		3, color_formats, color_views,
 		depth_format, depth_view,
-		VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE, 0);
+		VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE, 0, 0);
 
 	sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_READY);
 }

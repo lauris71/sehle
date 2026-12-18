@@ -13,6 +13,8 @@ layout(push_constant) uniform SehleParams {
 	vec4 direct;               // @ 208
 	vec4 point_attn;           // @ 224
 	vec4 spot_attn;            // @ 240
+	mat4 eye2shadow[4];        // @ 256 (fragment only)
+	float splits[4];           // @ 512 (fragment only)
 };
 
 layout(location=0) in vec3 vertex;

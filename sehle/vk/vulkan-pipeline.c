@@ -197,20 +197,36 @@ sehle_vk_pipeline_layouts_create (SehleVkEngine *vk)
 	sehle_vk_material_write_defaults (vk, vk->global_set);
 	vk->current_material_set = vk->global_set;
 
-	/* Deferred light program: its own descriptor set (GBuffer samplers only) and
-	 * a matching pipeline layout with a push-constant range for the per-light
-	 * SehleParams. */
-	VkDescriptorSetLayoutBinding light_bindings[SEHLE_VK_LIGHT_NUM_SAMPLERS];
+	/* Deferred light program: its own descriptor set (GBuffer samplers 0..3,
+	 * shadow 5, density 6) and a matching pipeline layout with a push-constant
+	 * range for the per-light SehleParams. */
+	VkDescriptorSetLayoutBinding light_bindings[SEHLE_VK_LIGHT_NUM_SAMPLERS + 2];
 	memset (light_bindings, 0, sizeof (light_bindings));
+	uint32_t light_binding_count = 0;
 	for (uint32_t i = 0; i < SEHLE_VK_LIGHT_NUM_SAMPLERS; i++) {
-		light_bindings[i].binding = SEHLE_VK_LIGHT_BINDING_DEPTH + i;
-		light_bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-		light_bindings[i].descriptorCount = 1;
-		light_bindings[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+		light_bindings[light_binding_count].binding = SEHLE_VK_LIGHT_BINDING_DEPTH + i;
+		light_bindings[light_binding_count].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+		light_bindings[light_binding_count].descriptorCount = 1;
+		light_bindings[light_binding_count].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+		light_binding_count++;
 	}
+	/* Shadow (comparison sampler, depth texture) and density (color texture).
+	 * Declared unconditionally so every light program variant is layout
+	 * compatible; variants that do not reference them simply ignore them. */
+	light_bindings[light_binding_count].binding = SEHLE_VK_LIGHT_BINDING_SHADOW;
+	light_bindings[light_binding_count].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+	light_bindings[light_binding_count].descriptorCount = 1;
+	light_bindings[light_binding_count].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+	light_binding_count++;
+	light_bindings[light_binding_count].binding = SEHLE_VK_LIGHT_BINDING_DENSITY;
+	light_bindings[light_binding_count].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+	light_bindings[light_binding_count].descriptorCount = 1;
+	light_bindings[light_binding_count].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+	light_binding_count++;
+
 	memset (&set_info, 0, sizeof (set_info));
 	set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-	set_info.bindingCount = SEHLE_VK_LIGHT_NUM_SAMPLERS;
+	set_info.bindingCount = light_binding_count;
 	set_info.pBindings = light_bindings;
 	if (vkCreateDescriptorSetLayout (vk->device, &set_info, NULL, &vk->light_descriptor_set_layout) != VK_SUCCESS) {
 		fprintf (stderr, "SehleVulkan: vkCreateDescriptorSetLayout (light) failed\n");
@@ -501,6 +517,14 @@ create_graphics_pipeline (SehleVkEngine *vk, VkShaderModule vs, VkShaderModule f
 	rasterizer.polygonMode = (flags & SEHLE_FILL) ? VK_POLYGON_MODE_FILL : VK_POLYGON_MODE_LINE;
 	rasterizer.cullMode = (flags & SEHLE_CULL) ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
 	rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+	/* Depth bias (shadow acne). Matches GL glPolygonOffset(1, 4): the slope
+	 * factor mirrors GL's factor, the constant factor mirrors GL's units. */
+	if (flags & SEHLE_DEPTH_BIAS) {
+		rasterizer.depthBiasEnable = VK_TRUE;
+		rasterizer.depthBiasConstantFactor = 4.0f;
+		rasterizer.depthBiasSlopeFactor = 1.0f;
+		rasterizer.depthBiasClamp = 0.0f;
+	}
 	rasterizer.lineWidth = 1.0f;
 
 	VkPipelineMultisampleStateCreateInfo multisample;
@@ -531,12 +555,12 @@ create_graphics_pipeline (SehleVkEngine *vk, VkShaderModule vs, VkShaderModule f
 	blend_attachment.colorWriteMask = color_mask;
 
 	/* One identical blend state per color attachment of the render pass (an
-	 * MRT target such as the deferred GBuffer has 3). A render pass with no
-	 * color attachment (depth-only) draws with attachmentCount 0, which Vulkan
-	 * allows only when rasterization produces no fragments (not our case), so
-	 * clamp to at least 1; the depth-only path currently never issues indexed
-	 * color draws. */
-	uint32_t n_attachments = color_attachment_count ? color_attachment_count : 1;
+	 * MRT target such as the deferred GBuffer has 3). A depth-only render pass
+	 * (shadow map) has 0 color attachments, so attachmentCount must be 0 to
+	 * match the subpass (VUID-VkPipelineColorBlendStateCreateInfo-
+	 * attachmentCount-01346); the depth fragment keeps only its alpha-discard
+	 * and no color output there. */
+	uint32_t n_attachments = color_attachment_count;
 	if (n_attachments > SEHLE_VK_MAX_COLOR_ATTACHMENTS) n_attachments = SEHLE_VK_MAX_COLOR_ATTACHMENTS;
 	VkPipelineColorBlendAttachmentState blend_attachments[SEHLE_VK_MAX_COLOR_ATTACHMENTS];
 	for (uint32_t i = 0; i < n_attachments; i++) blend_attachments[i] = blend_attachment;
@@ -545,7 +569,7 @@ create_graphics_pipeline (SehleVkEngine *vk, VkShaderModule vs, VkShaderModule f
 	memset (&blend_state, 0, sizeof (blend_state));
 	blend_state.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
 	blend_state.attachmentCount = n_attachments;
-	blend_state.pAttachments = blend_attachments;
+	blend_state.pAttachments = n_attachments ? blend_attachments : NULL;
 
 	VkDynamicState dynamic_states[2] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
 	VkPipelineDynamicStateCreateInfo dynamic_state;
@@ -740,9 +764,20 @@ sehle_vk_uniform_resolve (SehleProgram *prog, const char *name, unsigned int *ti
 			*tier = SEHLE_VK_UNIFORM_LIGHT_APPLY; *offset = SEHLE_VK_LIGHT_APPLY_OFFSET_SPOT_ATTN;
 			*components = 3; *stride = 4; return 1;
 		}
-		/* Samplers are written into the light descriptor set directly by
-		 * sehle_render_context_bind_gbuf_textures; shadow/density are not
-		 * implemented yet. */
+		if (!strcmp (name, "eye2shadow")) {
+			/* Per-light shadow lookup matrices (already in shadow clip space, no
+			 * clip correction). Written as a mat4 array via setUniformMatrix4fv. */
+			*tier = SEHLE_VK_UNIFORM_LIGHT_APPLY; *offset = SEHLE_VK_LIGHT_APPLY_OFFSET_EYE2SHADOW; return 1;
+		}
+		if (!strcmp (name, "splits")) {
+			/* Cascade split depths: contiguous floats (std430 scalar array) in the
+			 * push block. stride 1 = one float per element. */
+			*tier = SEHLE_VK_UNIFORM_LIGHT_APPLY; *offset = SEHLE_VK_LIGHT_APPLY_OFFSET_SPLITS;
+			*components = 1; *stride = 1; return 1;
+		}
+		/* shadowSampler/densitySampler are written into the light descriptor set
+		 * directly (see sehle_vk_light_set_sampler); the setUniform1i call is a
+		 * no-op under Vulkan. */
 		return 0;
 	}
 

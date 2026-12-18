@@ -1,0 +1,40 @@
+{
+    // Use IntelliSense to learn about possible attributes.
+    // Hover to view descriptions of existing attributes.
+    // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Hello2",
+            "program": "${workspaceFolder}/build/tutorial/hello2",
+            "args": [],
+            "cwd": "${workspaceFolder}/tutorial/"
+        },
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Hello3",
+            "program": "${workspaceFolder}/build/tutorial/hello3",
+            "args": [],
+            "cwd": "${workspaceFolder}/tutorial/"
+        },
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Hello4",
+            "program": "${workspaceFolder}/build/tutorial/hello4",
+            "args": [],
+            "cwd": "${workspaceFolder}/tutorial/"
+        },
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Hello5",
+            "program": "${workspaceFolder}/build/tutorial/hello5",
+            "args": [],
+            "cwd": "${workspaceFolder}/tutorial/"
+        }
+    ]
+}

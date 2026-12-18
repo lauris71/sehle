@@ -8,17 +8,25 @@
 
 #include "GL/glew.h"
 
+#include <math.h>
+#include <string.h>
+
 #include "engine.h"
 #include "index-buffer.h"
 #include "program.h"
 #include <sehle/render-context.h>
 #include "render-target.h"
+#include <sehle/render-target-texture.h>
 #include "shader.h"
 #include <sehle/texture-2d.h>
 #include <sehle/vertex-array.h>
 #include <sehle/vertex-buffer.h>
 
 #include <sehle/light-directional.h>
+
+#ifdef SEHLE_VULKAN
+#include <sehle/vk/vulkan-material.h>
+#endif
 
 static void directional_light_implementation_init (SehleDirectionalLightImplementation *impl);
 static void directional_light_instance_init (SehleDirectionalLightImplementation *impl, SehleDirectionalLightInstance *dlight);
@@ -28,6 +36,7 @@ static void directional_light_bind (SehleMaterialImplementation *impl, SehleMate
 static void directional_light_render (SehleRenderableImplementation *impl, SehleRenderableInstance *inst, SehleRenderContext *ctx, SehleProgram *prog, unsigned int render_type, void *data);
 /* Light implementation */
 static void dirl_setup_forward (SehleLightImplementation *impl, SehleLightInstance *inst, SehleRenderContext *ctx);
+static void dirl_render_shadow (SehleLightImplementation *impl, SehleLightInstance *inst, SehleRenderContext *ctx);
 
 enum Attributes {
 	VERTEX, NUM_ATTRIBUTES
@@ -59,6 +68,7 @@ static void
 directional_light_implementation_init (SehleDirectionalLightImplementation *impl)
 {
 	impl->light_impl.setup_forward = dirl_setup_forward;
+	impl->light_impl.render_shadow = dirl_render_shadow;
 	/* Material implementation */
 	impl->light_impl.material_impl.bind = directional_light_bind;
 	impl->light_impl.renderable_impl.render = directional_light_render;
@@ -72,6 +82,8 @@ directional_light_instance_init (SehleDirectionalLightImplementation *impl, Sehl
 		dlight->v2s[i] = EleaMat4x4fIdentity;
 		dlight->splits[i] = -INFINITY;
 	}
+	dlight->shadow_view = EleaMat3x4fIdentity;
+	dlight->shadow_projection = EleaMat4x4fIdentity;
 }
 
 static void
@@ -85,6 +97,120 @@ dirl_setup_forward (SehleLightImplementation *impl, SehleLightInstance *inst, Se
 	elea_mat3x4f_transform_vec3(&z_eye, &ctx->w2v, &z_world);
 	inst->info.pos = elea_vec4f_from_xyzw(z_eye.x, z_eye.y, z_eye.z, 0);
 	inst->info.dir = EleaVec3fX;
+}
+
+static void
+dirl_render_shadow (SehleLightImplementation *impl, SehleLightInstance *inst, SehleRenderContext *ctx)
+{
+	SehleDirectionalLightInstance *dirl = (SehleDirectionalLightInstance *) inst;
+
+	unsigned int n = inst->num_splits ? inst->num_splits : 1;
+
+	/* Resolve shadow storage: a pool/atlas provider (get_shadow_texture) or a
+	 * private per-light depth target. A NULL result skips shadowing this frame. */
+	SehleRenderTarget *target = NULL;
+	SehleTexture2D *depth = sehle_light_get_shadow_texture (impl, inst, ctx, &target);
+	if (!depth || !target) return;
+	sehle_light_instance_set_shadow_texture (inst, (SehleTexture *) depth, NULL);
+
+	/* Camera frustum corners in view space. */
+	EleaVec3f corners[8];
+	elea_mat4x4f_get_corners_of_rev_projection (corners, &ctx->rproj);
+
+	/* Shadow-space view, positioned at the camera and looking along the light
+	 * direction (standard tight-frustum CSM framing). This is a *dedicated*
+	 * view matrix, not the light's l2w: a directional light has no intrinsic
+	 * position, so the shadow camera is centered on the main camera to keep the
+	 * whole frustum in a well-defined depth range. */
+	EleaVec3f p1;
+	elea_mat3x4f_get_translation (&p1, &ctx->v2w);        // camera position
+	EleaVec3f dir;
+	elea_mat3x4f_get_col_vec (&dir, &inst->l2w, 2);       // light -z (toward light)
+	EleaVec3f p0 = elea_vec3f_add (p1, dir);              // eye = camera + dir
+	EleaVec3f up;
+	elea_mat3x4f_get_col_vec (&up, &ctx->v2w, 2);         // camera up
+	EleaMat3x4f l2w_shadow;
+	elea_mat3x4f_set_look_at (&l2w_shadow, &p0, &p1, &up);
+
+	EleaMat3x4f w2l;
+	elea_mat3x4f_invert_normalized (&w2l, &l2w_shadow);
+	EleaMat3x4f v2l;
+	elea_mat3x4f_multiply (&v2l, &w2l, &ctx->v2w);
+
+	/* Logarithmic cascade split factors. */
+	float near = -corners[0].z;
+	float far = -corners[4].z;
+	float rsplits[5];
+	for (int i = 0; i < 5; i++) {
+		float factor = i / 4.0f;
+		float s0 = factor;
+		float s1 = factor;
+		if (near > 0.0f && far > near) {
+			s1 = near * (expf (factor * (logf (far) - logf (near))) - 1.0f) / (far - near);
+		}
+		rsplits[i] = 0.002f * s0 + (1.0f - 0.002f) * s1;
+	}
+
+	EleaMat4x4f shadow_proj[4];
+	float split_z[3];
+	for (unsigned int i = 0; i < n; i++) {
+		EleaVec3f c[8];
+		if (n == 1) {
+			/* Single split: cover the whole view frustum (the log-split factors
+			 * divide it into 4 cascade slabs, so a 1-split shadow must use the
+			 * full near..far range instead of the first 2% slab). */
+			memcpy (c, corners, sizeof (c));
+		} else {
+			for (int j = 0; j < 4; j++) {
+				EleaVec3f d = elea_vec3f_sub (corners[4 + j], corners[j]);
+				EleaVec3f s = elea_vec3f_mul (d, rsplits[i]);
+				c[j] = elea_vec3f_add (corners[j], s);
+				s = elea_vec3f_mul (d, rsplits[i + 1]);
+				c[4 + j] = elea_vec3f_add (corners[j], s);
+			}
+		}
+		if (i < 3) split_z[i] = c[4].z;
+		EleaAABox3f bbox = EleaAABox3fEmpty;
+		for (unsigned int j = 0; j < 8; j++) {
+			elea_aabox3f_grow_p_mat (&bbox, &bbox, &c[j], &v2l);
+		}
+		float lightdistance = 10.0f;
+		elea_mat4x4f_set_ortho (&shadow_proj[i], bbox.c[0], bbox.c[3], bbox.c[1], bbox.c[4], -bbox.c[5] - lightdistance, -bbox.c[2]);
+	}
+	sehle_directional_light_set_shadow_matrices (dirl, &ctx->v2w, &l2w_shadow, shadow_proj, split_z);
+
+	/* Describe + schedule the shadow request: one pass per cascade, split across
+	 * the map quadrants (1x1 grid for a single split, 2x2 for four). */
+	SehleShadowRequest req;
+	memset (&req, 0, sizeof (req));
+	req.light = inst;
+	req.target = target;
+	req.depth = depth;
+	req.caster_mask = inst->shadow_mask;
+	req.caster_stages = inst->shadow_stages;
+	req.n_passes = n;
+
+	unsigned int grid = (n == 4) ? 2 : 1;
+	float q = 1.0f / (float) grid;
+	for (unsigned int i = 0; i < n; i++) {
+		SehleShadowPass *p = &req.passes[i];
+		p->l2w = l2w_shadow;
+		p->proj = shadow_proj[i];
+		unsigned int ix = i % grid;
+		unsigned int iy = i / grid;
+		elea_vec4fp_set_xyzw (&p->viewport, ix * q, iy * q, (ix + 1) * q, (iy + 1) * q);
+		p->face = 0;
+		p->density = 0;
+	}
+	sehle_render_context_schedule_shadow (ctx, &req);
+
+	/* Keep the shadow camera view + projection for debug ("see as the light
+	 * sees": the shadow map is rendered from this view, not the light's l2w). */
+	dirl->shadow_projection = shadow_proj[0];
+	dirl->shadow_view = l2w_shadow;
+
+	/* The light instance now owns its own reference (via set_shadow_texture). */
+	az_object_unref ((AZObject *) depth);
 }
 
 static void
@@ -111,15 +237,12 @@ static void
 directional_light_render (SehleRenderableImplementation *impl, SehleRenderableInstance *inst, SehleRenderContext *ctx, SehleProgram *prog, unsigned int render_type, void *data)
 {
 	SehleDirectionalLightInstance *dirl_inst = SEHLE_DIRECTIONAL_LIGHT_FROM_RENDERABLE_INSTANCE (inst);
-	SehleDirectionalLightImplementation *dirl_impl = SEHLE_DIRECTIONAL_LIGHT_FROM_RENDERABLE_IMPLEMENTATION (impl);
 	int shadow_channel = -1;
 	int density_channel = -1;
-	if (dirl_inst->light_inst.render_shadow && dirl_impl->light_impl.render_shadow) {
-		dirl_impl->light_impl.render_shadow (&dirl_impl->light_impl, &dirl_inst->light_inst, ctx);
-		sehle_render_context_bind (ctx);
-		/* fixme: We were bound before render call but shadow most probably messed everything up */
-		sehle_material_bind (&dirl_impl->light_impl.material_impl, &dirl_inst->light_inst.material_inst, ctx, render_type);
-	}
+
+	/* Shadow maps are rendered by sehle_render_context_render_shadows before the
+	 * light pass (scheduled from ::display via shadow_mask). The light pass only
+	 * samples the already-written shadow/density textures here. */
 
 	/* fixme: Because we set shadow texture the program flags change and prog is not correct anymore */
 	/* fixme: Think how to handle it */
@@ -133,6 +256,15 @@ directional_light_render (SehleRenderableImplementation *impl, SehleRenderableIn
 			sehle_texture_2d_bind_shadow ((SehleTexture2D *) dirl_inst->light_inst.shadow, shadow_channel);
 			sehle_program_setUniform1i (prog, SEHLE_LIGHT_SHADOW_SAMPLER, shadow_channel);
 		}
+#ifdef SEHLE_VULKAN
+		/* Write the shadow depth texture (comparison sampler + read-only depth
+		 * layout) into the light descriptor set. Per-light shadow textures share
+		 * the engine's light set; correct for a single shadow-casting light (a
+		 * general per-light descriptor set is deferred). */
+		if (ctx->engine->vk) {
+			sehle_vk_light_set_sampler (ctx->engine->vk, SEHLE_VK_LIGHT_BINDING_SHADOW, dirl_inst->light_inst.shadow);
+		}
+#endif
 	}
 	if (dirl_inst->light_inst.density && (dirl_inst->light_inst.program_flags & SEHLE_PROGRAM_LIGHT_HAS_DENSITY)) {
 		density_channel = sehle_render_context_set_texture (ctx, dirl_inst->light_inst.density);
@@ -140,6 +272,11 @@ directional_light_render (SehleRenderableImplementation *impl, SehleRenderableIn
 			sehle_texture_bind (dirl_inst->light_inst.density, density_channel);
 			sehle_program_setUniform1i (prog, SEHLE_LIGHT_DENSITY_SAMPLER, density_channel);
 		}
+#ifdef SEHLE_VULKAN
+		if (ctx->engine->vk) {
+			sehle_vk_light_set_sampler (ctx->engine->vk, SEHLE_VK_LIGHT_BINDING_DENSITY, dirl_inst->light_inst.density);
+		}
+#endif
 	}
 
 	// We have to set composite transformation for each light separately
@@ -178,8 +315,13 @@ sehle_directional_light_set_shadow_matrices (SehleDirectionalLightInstance *dlig
 	elea_mat3x4f_multiply (&v2l, &w2l, v2w);
 	if (dlight->light_inst.num_splits == 1) {
 		static const EleaMat4x4f bias = { 0.5f, 0, 0, 0, 0, 0.5f, 0, 0, 0, 0, 0.5f, 0, 0.5f, 0.5f, 0.5f, 1 };
-		for (int i = 0; i < 3; i++) dlight->splits[i] = -INFINITY;
-		dlight->splits[3] = INFINITY;
+		/* Single cascade: the shader's normal-bias scales by -splits[i]; a -INF
+		 * value would produce INF/NaN shadow coordinates and break the depth
+		 * test. Use the passed-in far split (finite) so both the cascade-select
+		 * (always passes: far split == frustum far extent) and the bias stay
+		 * finite. The remaining splits are unused for a 1-split light. */
+		dlight->splits[0] = splits[0];
+		dlight->splits[1] = dlight->splits[2] = dlight->splits[3] = -INFINITY;
 		elea_mat4x4f_multiply (&b, &bias, &shadow_projections[0]);
 		elea_mat4x4f_multiply_mat3x4 (&dlight->v2s[0], &b, &v2l);
 	} else if (dlight->light_inst.num_splits == 4) {

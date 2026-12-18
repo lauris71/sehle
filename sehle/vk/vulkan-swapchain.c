@@ -296,12 +296,12 @@ sehle_vk_swapchain_submit_and_present (SehleVkSwapchain *sc, VkCommandBuffer cmd
 
 unsigned int
 sehle_vk_swapchain_present_texture (SehleVkSwapchain *sc, SehleVkPostProcess *pp,
-	VkImageView view, VkSampler sampler)
+	VkImageView view, VkSampler sampler, unsigned int depth_mode)
 {
 	uint32_t image_index;
 	if (!sehle_vk_swapchain_acquire (sc, &image_index)) return 0;
-	if (!sehle_vk_post_process_ensure_pipeline (pp, sc->render_pass->handle)) return 0;
-	sehle_vk_post_process_bind_texture (pp, view, sampler);
+	if (!sehle_vk_post_process_ensure_pipeline (pp, sc->render_pass->handle, depth_mode)) return 0;
+	sehle_vk_post_process_bind_texture (pp, view, sampler, depth_mode);
 
 	/* Use a command buffer distinct from the offscreen-frame recorder (which
 	 * occupies command_buffers[0]); present is a separate submission. */

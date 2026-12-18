@@ -40,7 +40,7 @@ typedef struct _SehleVkTexture SehleVkTexture;
 /* Upper bound for the material push-constant range; the actual byte range is
  * clamped to the device maxPushConstantsSize at pipeline-layout creation. */
 #ifndef SEHLE_VK_PUSH_CONSTANT_SIZE
-#define SEHLE_VK_PUSH_CONSTANT_SIZE 512
+#define SEHLE_VK_PUSH_CONSTANT_SIZE 544
 #endif
 
 struct _SehleVkEngine {

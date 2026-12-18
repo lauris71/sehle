@@ -153,6 +153,10 @@ void sehle_engine_wait_idle (SehleEngine *engine);
  * engine-owned post-process program. Returns 1 on success, 0 on failure or
  * out-of-date swap chain (caller should recreate the surface). */
 unsigned int sehle_engine_present_render_target (SehleEngine *engine, SehleRenderTarget *tgt);
+/* Present an arbitrary texture (color or depth) into the swap chain via the
+ * engine-owned post-process program; depth textures use a depth->grayscale
+ * fragment and the read-only depth layout. Returns 1 on success, 0 on failure. */
+unsigned int sehle_engine_present_texture (SehleEngine *engine, SehleTexture *tex);
 #endif
 
 #ifdef SEHLE_PERFORMANCE_MONITOR

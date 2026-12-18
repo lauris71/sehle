@@ -72,12 +72,13 @@ unsigned int sehle_vk_swapchain_acquire (SehleVkSwapchain *sc, uint32_t *image_i
 unsigned int sehle_vk_swapchain_submit_and_present (SehleVkSwapchain *sc, VkCommandBuffer cmd, uint32_t image_index);
 
 /*
- * Present the offscreen color texture into the swap chain: acquire, record a
+ * Present the offscreen texture into the swap chain: acquire, record a
  * fullscreen post-process pass sampling `view`/`sampler`, submit and present.
+ * depth_mode selects the depth-to-grayscale fragment + read-only depth layout.
  * Returns 1 on success, 0 on out-of-date/suboptimal/failure.
  */
 unsigned int sehle_vk_swapchain_present_texture (SehleVkSwapchain *sc, SehleVkPostProcess *pp,
-	VkImageView view, VkSampler sampler);
+	VkImageView view, VkSampler sampler, unsigned int depth_mode);
 
 #ifdef __cplusplus
 };

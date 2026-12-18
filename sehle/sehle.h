@@ -48,13 +48,21 @@
  */
 #define SEHLE_STAGE_REFLECTIONS 16
 
- /*
- * STAGE_FORWARD - gizmos, controls...
- * Intended render types RENDER_DEPTH and RENDER_FORWARD
- */
-#define SEHLE_STAGE_FORWARD 32
+/*
+  * STAGE_FORWARD - gizmos, controls...
+  * Intended render types RENDER_DEPTH and RENDER_FORWARD
+  */
+ #define SEHLE_STAGE_FORWARD 32
 
-#define SEHLE_RENDER_STAGES_ALL 0x3f;
+ /*
+  * STAGE_SHADOW - notify shadow-casting lights to schedule a shadow-map request
+  * Intended to be handled by lights in ::display (CPU-only); the actual shadow
+  * depth passes are rendered by sehle_render_context_render_shadows before the
+  * main/light pass.
+  */
+ #define SEHLE_STAGE_SHADOW 64
+
+ #define SEHLE_RENDER_STAGES_ALL 0x7f
 
 /*
  * Predefined render types

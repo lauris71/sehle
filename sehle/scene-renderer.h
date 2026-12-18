@@ -43,7 +43,6 @@ typedef struct _SehleSceneRendererClass SehleSceneRendererClass;
 /* Render targets */
 enum {
 	SEHLE_SCENE_RENDERER_TARGET_FRAMEBUFFER,
-	SEHLE_SCENE_RENDERER_TARGET_SHADOW,
 	SEHLE_SCENE_RENDERER_TARGET_GBUFFER,
 	SEHLE_SCENE_RENDERER_NUM_TARGETS
 };
@@ -74,16 +73,12 @@ struct _SehleSceneRenderer {
 
 	/* Main framebuffer context */
 	SehleRenderContext ctx_fb;
-	/* Shadow context */
-	SehleRenderContext ctx_sb;
 
 	/* Root renderable for recursive shadow and reflection rendering */
 	SehleRenderableHandle root;
 
 	SehleRenderTarget *targets[SEHLE_SCENE_RENDERER_NUM_TARGETS];
 
-	SehleTexture2D *shadows[SEHLE_SCENE_RENDERER_MAX_SHADOWS];
-	SehleTexture2D *density;
 	SehleTexture2D *mirror[SEHLE_SCENE_RENDERER_MAX_REFLECTIONS];
 
 	/* Direct access to component textures */
@@ -116,9 +111,6 @@ void sehle_scene_renderer_resize_targets (SehleSceneRenderer *rend, unsigned int
 void sehle_scene_renderer_resize_viewport_and_grow_targets (SehleSceneRenderer *rend, unsigned int width, unsigned int height);
 
 void sehle_scene_renderer_render_colors (SehleSceneRenderer *rend, const float area[], const EleaMat3x4f *v2w, const EleaMat4x4f *proj, const EleaPlane3f *clip_plane, SehleRenderableImplementation *impl, SehleRenderableInstance *inst);
-
-/* For light implementations */
-void sehle_scene_renderer_render_directional_shadow (SehleSceneRenderer *rend, SehleDirectionalLightInstance *dirl, SehleRenderContext *ctx);
 
 #ifdef __cplusplus
 };

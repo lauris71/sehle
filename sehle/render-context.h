@@ -12,6 +12,8 @@ typedef struct _SehleRenderList SehleRenderList;
 typedef struct _SehleReflection SehleReflection;
 typedef struct _SehleReflectingFragment SehleReflectingFragment;
 typedef struct _SehleOcclusionQuery SehleOcclusionQuery;
+typedef struct _SehleShadowPass SehleShadowPass;
+typedef struct _SehleShadowRequest SehleShadowRequest;
 
 #include <elea/aabox.h>
 #include <elea/color.h>
@@ -95,9 +97,57 @@ struct _SehleOcclusionQuery {
 	SehleRenderableInstance *rend_inst;
 };
 
+/*
+ * Shadow map request
+ *
+ * Produced by a shadow-casting light during ::display (STAGE_SHADOW, CPU-only)
+ * and consumed by sehle_render_context_render_shadows before the main/light
+ * pass. The light fills the passes (one per cascade / cone / cube face); the
+ * render-shadows pass executes each pass generically — it does not care whether
+ * a pass is a directional cascade, a spot cone, or one of six point-light cube
+ * faces. This replaces the old re-entrant render_shadow call that briefly
+ * interrupted an in-progress render pass.
+ *
+ * A "density" sub-pass (stained-glass / volumetrics) always runs as a separate
+ * pass that re-uses the already-written shadow depth read-only, not combined
+ * with the depth write.
+ */
+struct _SehleShadowPass {
+	/* Shadow-space view and projection for this sub-pass. */
+	EleaMat3x4f l2w;
+	EleaMat4x4f proj;
+	/* Viewport rectangle within the shadow target, in normalized [0..1]
+	 * coordinates (scaled by the target size when the pass is recorded). */
+	EleaVec4f viewport;
+	/* 0 for 2D depth-only; otherwise 0..5 for a cube face layer. */
+	unsigned int face;
+	/* Run a density sub-pass after the depth pass (shares the depth read-only). */
+	unsigned int density;
+};
+
+struct _SehleShadowRequest {
+	SehleLightInstance *light;
+	/* Depth(-only) render target, written by the shadow passes. */
+	SehleRenderTarget *target;
+	/* Result depth texture, written by the shadow passes and sampled later. */
+	SehleTexture2D *depth;
+	/* Optional density color target (shares the shadow depth read-only) and its
+	 * result texture; a non-NULL density target with a pass->density flag runs
+	 * the density sub-pass after the depth pass. */
+	SehleRenderTarget *density_target;
+	SehleTexture2D *density;
+	/* Renderable layer mask and stages for the caster display pass. */
+	unsigned int caster_mask;
+	unsigned int caster_stages;
+	/* Sub-passes to record, in order. 6 covers all point-light cube faces. */
+	unsigned int n_passes;
+	SehleShadowPass passes[6];
+};
+
 #define SEHLE_RENDER_CONTEXT_MAX_LIGHTS 4
 #define SEHLE_RENDER_CONTEXT_MAX_REFLECTIONS 2
 #define SEHLE_RENDER_CONTEXT_MAX_REFLECTING_FRAGS 32
+#define SEHLE_RENDER_CONTEXT_MAX_SHADOWS 8
 
 struct _SehleRenderContext {
 	SehleEngine *engine;
@@ -134,6 +184,11 @@ struct _SehleRenderContext {
 
 	unsigned int numlights;
 	SehleLightInstance *lights[SEHLE_RENDER_CONTEXT_MAX_LIGHTS];
+
+	/* Shadow-map requests accumulated during display (CPU-only), consumed by
+	 * sehle_render_context_render_shadows before the light pass. */
+	unsigned int n_shadow_requests;
+	SehleShadowRequest shadow_requests[SEHLE_RENDER_CONTEXT_MAX_SHADOWS];
 
 	// Reflections
 	// List of reflected images
@@ -173,6 +228,16 @@ void sehle_render_context_bind (SehleRenderContext *ctx);
 
 /* Schedule rendering */
 void sehle_render_context_display_frame (SehleRenderContext *ctx, SehleRenderableImplementation *impl, SehleRenderableInstance *inst, unsigned int display_mask, unsigned int render_stages);
+
+/* Shadow-map prepass. shadow_begin clears the request list (call once per frame
+ * before the main display); schedule_shadow appends a request (called by lights
+ * from ::display at STAGE_SHADOW); render_shadows records the depth-only passes
+ * into each request's target, displaying the caster scene root (usually the same
+ * renderable used for the main display_frame) for caster selection. */
+void sehle_render_context_shadow_begin (SehleRenderContext *ctx);
+void sehle_render_context_schedule_shadow (SehleRenderContext *ctx, const SehleShadowRequest *request);
+void sehle_render_context_render_shadows (SehleRenderContext *ctx,
+	SehleRenderableImplementation *caster_impl, SehleRenderableInstance *caster_inst);
 
 /* Rendering */
 /* Applies render state first */

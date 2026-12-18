@@ -13,6 +13,7 @@
 
 #include "frame-params.glsl"
 
+#if HAS_DIFFUSE || HAS_OPACITY
 layout(push_constant) uniform MaterialParams {
 #if HAS_DIFFUSE
 	layout(offset = 128) vec4 diffuse;
@@ -21,6 +22,7 @@ layout(push_constant) uniform MaterialParams {
 	layout(offset = 144) float opacity;
 #endif
 };
+#endif
 
 #if HAS_TEXTURE
 layout(set=0, binding=3) uniform sampler2D color_sampler;
@@ -35,8 +37,6 @@ layout(location=2) in vec2 interpolatedTexCoord;
 #if HAS_COLORS
 layout(location=4) in vec4 interpolatedColor;
 #endif
-
-layout(location=0) out vec4 color_fragment;
 
 void main()
 {
@@ -61,6 +61,4 @@ void main()
 	if (color.a < 0.125) {
 		discard;
 	}
-
-	color_fragment = color;
 }

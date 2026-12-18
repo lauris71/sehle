@@ -26,11 +26,15 @@ typedef struct _SehleVkPostProcess SehleVkPostProcess;
 SehleVkPostProcess *sehle_vk_post_process_new (SehleVkEngine *vk);
 void sehle_vk_post_process_delete (SehleVkPostProcess *pp);
 
-/* (Re)create the graphics pipeline for the given (present) render pass. */
-unsigned int sehle_vk_post_process_ensure_pipeline (SehleVkPostProcess *pp, VkRenderPass render_pass);
+/* (Re)create the graphics pipeline for the given (present) render pass.
+ * depth_mode selects between the color pass-through and the depth-to-grayscale
+ * debug fragment. */
+unsigned int sehle_vk_post_process_ensure_pipeline (SehleVkPostProcess *pp, VkRenderPass render_pass, unsigned int depth_mode);
 
-/* Bind an offscreen color texture (image view + sampler) to descriptor binding 1. */
-void sehle_vk_post_process_bind_texture (SehleVkPostProcess *pp, VkImageView view, VkSampler sampler);
+/* Bind an offscreen texture (image view + sampler) to descriptor binding 3.
+ * depth_mode picks the descriptor image layout (SHADER_READ_ONLY vs
+ * DEPTH_STENCIL_READ_ONLY) and selects the matching pipeline on record. */
+void sehle_vk_post_process_bind_texture (SehleVkPostProcess *pp, VkImageView view, VkSampler sampler, unsigned int depth_mode);
 
 /* Record bind pipeline + descriptor set + viewport/scissor + draw into the
  * current command buffer. `extent` is the swap-chain image size. */

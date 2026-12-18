@@ -39,6 +39,8 @@ layout(push_constant) uniform SehleParams {
 	vec3 direct;               // @ 208
 	vec3 point_attn;           // @ 224
 	vec3 spot_attn;            // @ 240
+	mat4 eye2shadow[4];        // @ 256
+	float splits[4];           // @ 512
 };
 
 layout(set=0, binding=0) uniform sampler2D depthSampler;
@@ -46,7 +48,7 @@ layout(set=0, binding=1) uniform sampler2D normalSampler;
 layout(set=0, binding=2) uniform sampler2D albedoSampler;
 layout(set=0, binding=3) uniform sampler2D specularSampler;
 #if HAS_SHADOW
-layout(set=0, binding=5) uniform sampler2DShadow shadowSampler;
+layout(set=0, binding=5) uniform sampler2D shadowSampler;
 #endif
 #if HAS_DENSITY
 layout(set=0, binding=6) uniform sampler2D densitySampler;
@@ -141,8 +143,19 @@ shadow_density (vec3 vertexEye, vec3 normalEye)
 			// We move shadow reciever a bit along normal to eliminate nasty pixel noise
 			vec4 shadowCoordsD = eye2shadow[i] * vec4(vertexEye + 0.002 * -splits[i] * normalEye, 1.0);
 			vec3 shadowCoords = shadowCoordsD.stp / shadowCoordsD.q;
+			// Vulkan texture v origin is top-down (v=0 at the top), while the
+			// eye2shadow matrix produces GL bottom-up [0,1] coordinates; flip Y so
+			// the lookup matches the shadow map's texel layout (the shadow pass
+			// renders through a clip-corrected, Y-flipped projection).
+			shadowCoords.y = 1.0 - shadowCoords.y;
 #if HAS_SHADOW
-			lightIntensity = lightIntensity * texture(shadowSampler, shadowCoords);
+			/* Manual depth comparison (sampler2D on a depth texture returns the
+			 * raw depth in .r). MoltenVK has no mutable comparison samplers, so a
+			 * sampler2DShadow + compare sampler is not available. */
+			float shadowMapDepth = texture (shadowSampler, shadowCoords.xy).r;
+			//return (shadowCoords.z <= shadowMapDepth) ? vec3(1.0, 1.0, 1.0) : vec3(0.0, 0.0, 0.0);
+			//return vec3(shadowMapDepth, shadowMapDepth, shadowMapDepth);
+			lightIntensity = lightIntensity * ((shadowCoords.z <= shadowMapDepth + 0.002) ? 1.0 : 0.0);
 #endif
 #if HAS_DENSITY
 			lightIntensity = lightIntensity * texture(densitySampler, shadowCoords.st).rgb;
@@ -186,6 +199,7 @@ lighting (vec3 vertexEye, vec3 normalEye, vec3 materialDiffuse, vec3 materialSpe
 	// Direct
 	vec3 lightIntensity = vec3(source, source, source);
 #if HAS_SHADOW || HAS_DENSITY
+	//return shadow_density (vertexEye, normalEye);
 	lightIntensity *= shadow_density (vertexEye, normalEye);
 #endif
 	// Lighted

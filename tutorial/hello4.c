@@ -54,6 +54,9 @@ static int height = 600;
 
 #define LAYER_SCENE 1
 
+/* Debug view: 0 = normal, 1..4 = depth/albedo/normal/specular GBuffer texture. */
+static int debug_slot = 0;
+
 typedef struct _HelloShape HelloShape;
 
 enum {
@@ -127,6 +130,19 @@ update_shape(HelloShape *shape, EleaVec3f pos, float angle)
     EleaMat3x4f m;
     elea_mat3x4f_set_translate(&m, &pos);
     elea_mat3x4f_rotate_right_axis_angle(&shape->mesh.r2w, &m, &EleaVec3fZ, angle);
+}
+
+/* Map a debug_slot (1..4) to the GBuffer texture index worth displaying. */
+static int
+debug_texture_index(int slot)
+{
+    switch (slot) {
+        case 1: return SEHLE_RENDER_TARGET_TEXTURE_DEPTH;
+        case 2: return SEHLE_RENDER_TARGET_TEXTURE_ALBEDO_AMBIENT;
+        case 3: return SEHLE_RENDER_TARGET_TEXTURE_NORMAL;
+        case 4: return SEHLE_RENDER_TARGET_TEXTURE_SPECULAR_SHININESS;
+        default: return -1;
+    }
 }
 
 #define N_POINTS 100
@@ -544,6 +560,14 @@ main(int argc, const char **argv)
             case SDL_KEYDOWN:
                 if (evt.key.keysym.sym == SDLK_ESCAPE) {
                     alive = 0;
+                } else if (evt.key.keysym.sym == SDLK_1) {
+                    debug_slot = (debug_slot == 1) ? 0 : 1;
+                } else if (evt.key.keysym.sym == SDLK_2) {
+                    debug_slot = (debug_slot == 2) ? 0 : 2;
+                } else if (evt.key.keysym.sym == SDLK_3) {
+                    debug_slot = (debug_slot == 3) ? 0 : 3;
+                } else if (evt.key.keysym.sym == SDLK_4) {
+                    debug_slot = (debug_slot == 4) ? 0 : 4;
                 }
                 break;
             case SDL_KEYUP:
@@ -626,16 +650,23 @@ main(int argc, const char **argv)
         sehle_render_context_finish_frame (&ctx);
 
 #ifdef SEHLE_VULKAN
-        /* Present the light-accumulation fbuf via the swapchain pass-through. */
-        sehle_engine_present_render_target (engine, (SehleRenderTarget *) tgt_fbuf);
+        /* In debug mode present the selected GBuffer texture (the lighting pass
+         * above already ran, leaving all GBuffer textures in a sampleable
+         * layout: colors SHADER_READ_ONLY, depth DEPTH_STENCIL_READ_ONLY). */
+        if (debug_slot) {
+            sehle_engine_present_texture (engine, (SehleTexture *) tgt_gbuf->tex[debug_texture_index(debug_slot)]);
+        } else {
+            sehle_engine_present_render_target (engine, (SehleRenderTarget *) tgt_fbuf);
+        }
 #else
+        SehleTexture2D *present_tex = debug_slot ? tgt_gbuf->tex[debug_texture_index(debug_slot)] : tgt_fbuf->texcolor;
         sehle_render_context_set_target (&ctx, tgt_viewport);
         sehle_render_context_set_viewport (&ctx, 0, 0, width, height);
         sehle_render_context_set_program (&ctx, prog_overlay);
         ctx.render_state.flags = SEHLE_RENDER_STATE_DEFAULT;
         sehle_render_flags_clear (&ctx.render_state.flags, SEHLE_DEPTH_TEST | SEHLE_DEPTH_WRITE);
         sehle_render_flags_clear (&ctx.render_state.flags, SEHLE_BLEND);
-        sehle_render_context_set_texture_to_channel (&ctx, (SehleTexture *) tgt_fbuf->texcolor, 0);
+        sehle_render_context_set_texture_to_channel (&ctx, (SehleTexture *) present_tex, 0);
         sehle_render_context_bind (&ctx);
         sehle_program_setUniform1i (prog_overlay, SEHLE_PROGRAM_OVERLAY_TEXTURE, 0);
 

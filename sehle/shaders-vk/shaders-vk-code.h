@@ -111,6 +111,10 @@ extern const char postprocess_color_fragment_txt_0_data[];
 extern unsigned int postprocess_color_fragment_txt_0_size;
 extern uint64_t postprocess_color_fragment_txt_size;
 
+extern const char postprocess_depth_fragment_txt_0_data[];
+extern unsigned int postprocess_depth_fragment_txt_0_size;
+extern uint64_t postprocess_depth_fragment_txt_size;
+
 extern const char push_object_glsl_0_data[];
 extern unsigned int push_object_glsl_0_size;
 extern uint64_t push_object_glsl_size;

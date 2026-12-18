@@ -8,7 +8,10 @@
 //
 
 /*
- * Implementations can implement render_shadow to get shadowing support
+ * Directional, point and spot lights can produce shadow maps. A light
+ * schedules a shadow request during ::display (STAGE_SHADOW, CPU-only) when
+ * shadow_mask != 0; the depth passes are rendered by
+ * sehle_render_context_render_shadows before the main/light pass.
  */
 
 typedef struct _SehleLightInstance SehleLightInstance;
@@ -101,11 +104,17 @@ struct _SehleLightInstance {
 	unsigned int program_flags;
 	unsigned int num_splits;
 
-	/* Whether to invoke render_shadow from implementation render method */
-	/* fixme: Should light shedule separate shadow pass? */
-	unsigned int render_shadow : 1;
+	/* Shadow-map request configuration. shadow_mask selects the caster
+	 * renderables (0 = no shadow); shadow_stages defaults to
+	 * SEHLE_STAGE_SOLID | SEHLE_STAGE_TRANSPARENT and is user-overridable. */
+	unsigned int shadow_mask;
+	unsigned int shadow_stages;
 	/* Implementation-dependent priority if only some lights should be rendered */
 	float priority;
+
+	/* Private depth-only shadow target, used when the implementation does not
+	 * provide get_shadow_texture (the generic fallback creates this lazily). */
+	SehleRenderTarget *shadow_target;
 
 	/* Common parameters for material implementation */
 	/* Position and direction */
@@ -138,8 +147,17 @@ struct _SehleLightImplementation {
 	SehleMaterialImplementation material_impl;
 	/* Set up Lightinfo for forward passes */
 	void (* setup_forward) (SehleLightImplementation *impl, SehleLightInstance *inst, SehleRenderContext *ctx);
-	/* Implementation should set relevant textures in light instance */
+	/* CPU-only "describe": fill the shadow request passes (matrices, splits,
+	 * faces) when the light is scheduled at STAGE_SHADOW. Called from ::display,
+	 * never from ::render. */
 	void (*render_shadow) (SehleLightImplementation *impl, SehleLightInstance *inst, SehleRenderContext *ctx);
+	/* Optional shadow storage provider (atlas/pool). Returns a new reference to
+	 * the depth texture this light's shadow should be rendered into, plus (in
+	 * *target_out, borrowed) the matching depth-only render target. Returning
+	 * NULL requests no shadow this frame. When this vfunc is NULL, the generic
+	 * sehle_light_get_shadow_texture lazily creates a private per-light depth
+	 * target instead. */
+	SehleTexture2D *(* get_shadow_texture) (SehleLightImplementation *impl, SehleLightInstance *inst, SehleRenderContext *ctx, SehleRenderTarget **target_out);
 };
 
 struct _SehleLightClass {
@@ -156,6 +174,15 @@ void sehle_light_instance_set_shadow_texture (SehleLightInstance *inst, SehleTex
 
 /* For implementations */
 void sehle_light_bind_common (SehleLightInstance *inst, SehleRenderContext *ctx);
+
+/*
+ * Resolve shadow storage: if impl->get_shadow_texture is set, delegate to it
+ * (returning NULL means "no shadow this frame"); otherwise lazily create and
+ * return a private per-light depth target's texture. Returns a new reference to
+ * the depth texture (caller unrefs) and fills *target_out (borrowed) with the
+ * matching depth-only render target, or returns NULL to skip.
+ */
+SehleTexture2D *sehle_light_get_shadow_texture (SehleLightImplementation *impl, SehleLightInstance *inst, SehleRenderContext *ctx, SehleRenderTarget **target_out);
 
 #ifdef __cplusplus
 };

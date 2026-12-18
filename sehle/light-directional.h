@@ -30,6 +30,10 @@ struct _SehleDirectionalLightInstance {
 	/* fixme: Is this the right place? */
 	EleaMat4x4f v2s[4];
 	float splits[4];
+	/* Shadow camera (view + split-0 ortho projection), kept for debug ("see the
+	 * scene as the shadow camera sees it"). */
+	EleaMat3x4f shadow_view;
+	EleaMat4x4f shadow_projection;
 };
 
 struct _SehleDirectionalLightImplementation {

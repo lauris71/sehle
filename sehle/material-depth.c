@@ -122,7 +122,15 @@ sehle_program_depth_bind_instance (SehleProgram *prog, SehleRenderContext *ctx, 
 void
 sehle_program_depth_render (SehleProgram *prog, SehleVertexArray *va, unsigned int first_index, unsigned int n_indices, const EleaMat3x4f *o2v, const EleaMat4x4f *proj)
 {
+#ifndef SEHLE_VULKAN
+	/* GL depth vertex reads `projection` (uniform) + o2v[gl_InstanceID]. */
 	sehle_program_setUniformMatrix4fv (prog, SEHLE_UNIFORM_PROJECTION, 1, proj->c);
+#endif
+	/* Vulkan depth vertex reads push-constant o2v_projection + o2v (same as the
+	 * DNS/GBuffer vertex); o2v_projection is the combined projection. */
+	EleaMat4x4f o2v_proj;
+	elea_mat4x4f_multiply_mat3x4 (&o2v_proj, proj, o2v);
+	sehle_program_setUniformMatrix4fv (prog, SEHLE_UNIFORM_O2V_PROJECTION, 1, o2v_proj.c);
 	sehle_program_setUniformMatrix4x3fv (prog, SEHLE_UNIFORM_O2V, 1, 1, o2v->c);
 	SEHLE_CHECK_ERRORS (0);
 	sehle_vertex_array_render_triangles (va, 1, first_index, n_indices);

@@ -11,7 +11,10 @@
 #define HAS_SKIN 0
 #endif
 
-#include "frame-params.glsl"
+// Per-object transforms are push constants (same as the DNS/GBuffer vertex):
+// o2v_projection (mat4) and o2v (mat4x3). `object-params.glsl` only provides
+// the as2s skin palette (ObjectParams UBO), used when HAS_SKIN is set.
+#include "push-object.glsl"
 #include "object-params.glsl"
 
 layout(location=0) in vec3 vertex;
@@ -50,9 +53,8 @@ void main()
 #else
 	vec4 anim_vert = vec4(vertex, 1.0);
 #endif
-	vec3 vertex_view = o2v_array[gl_InstanceIndex] * anim_vert;
-	gl_Position = projection * vec4(vertex_view, 1.0);
-	interpolatedVertexEye = vertex_view;
+	gl_Position = o2v_projection * anim_vert;
+	interpolatedVertexEye = o2v * anim_vert;
 #if HAS_TEXTURE
 	interpolatedTexCoord = texcoord;
 #endif

@@ -160,6 +160,7 @@ sehle_render_context_reset (SehleRenderContext *ctx)
 	ctx->numlights = 0;
 	ctx->nreflections = 0;
 	ctx->n_refl_frags = 0;
+	ctx->n_shadow_requests = 0;
 
 	ctx->render_list.length = 0;
 }
@@ -335,18 +336,14 @@ sehle_render_context_render_depth (SehleRenderContext *ctx, unsigned int solid, 
 void
 sehle_render_context_render_shadow (SehleRenderContext *ctx)
 {
-	// fixme: Put this in render state
-	glEnable (GL_POLYGON_OFFSET_FILL);
-	glPolygonOffset (1, 4);
 	ctx->render_state.flags = SEHLE_RENDER_STATE_DEFAULT;
 	sehle_render_flags_clear (&ctx->render_state.flags, SEHLE_COLOR_WRITE);
-	ctx->locked_state = SEHLE_COLOR_WRITE;
+	sehle_render_flags_set (&ctx->render_state.flags, SEHLE_DEPTH_BIAS);
+	ctx->locked_state = SEHLE_COLOR_WRITE | SEHLE_DEPTH_BIAS;
 	sehle_engine_set_render_state (ctx->engine, &ctx->render_state);
 	render_context_render_list (ctx, SEHLE_STAGE_SOLID, SEHLE_RENDER_DEPTH, 0, 0);
 	/* Semitransparent objects should cast density, not shadow */
 	//sehle_render_context_render (ctx, SEHLE_STAGE_TRANSPARENT, SEHLE_RENDER_DEPTH, 0, 0);
-	glPolygonOffset (0, 0);
-	glDisable (GL_POLYGON_OFFSET_FILL);
 }
 
 void
@@ -632,6 +629,75 @@ sehle_render_context_display_frame (SehleRenderContext *ctx, SehleRenderableImpl
 	sehle_renderable_display (impl, inst, ctx, &display_ctx);
 	// Sort by state
 	qsort (ctx->render_list.entries, ctx->render_list.length, sizeof (SehleRenderListEntry), compare_rdata);
+}
+
+void
+sehle_render_context_shadow_begin (SehleRenderContext *ctx)
+{
+	ctx->n_shadow_requests = 0;
+}
+
+void
+sehle_render_context_schedule_shadow (SehleRenderContext *ctx, const SehleShadowRequest *request)
+{
+	if (ctx->n_shadow_requests >= SEHLE_RENDER_CONTEXT_MAX_SHADOWS) return;
+	ctx->shadow_requests[ctx->n_shadow_requests++] = *request;
+}
+
+void
+sehle_render_context_render_shadows (SehleRenderContext *ctx,
+	SehleRenderableImplementation *caster_impl, SehleRenderableInstance *caster_inst)
+{
+	if (!ctx->n_shadow_requests || !caster_impl || !caster_inst) return;
+
+	/* The shadow pass renders into a dedicated render context so the main
+	 * context's render_list (already filled by the main display pass) is not
+	 * corrupted. Each begin_frame/finish_frame pair drives one Vulkan command
+	 * buffer submit; the main pass re-binds its own state afterwards. */
+	SehleRenderContext shadow_ctx;
+	sehle_render_context_setup (&shadow_ctx, ctx->engine);
+
+	for (unsigned int r = 0; r < ctx->n_shadow_requests; r++) {
+		SehleShadowRequest *req = &ctx->shadow_requests[r];
+		if (!req->target || !req->depth) continue;
+
+		for (unsigned int p = 0; p < req->n_passes; p++) {
+			SehleShadowPass *pass = &req->passes[p];
+			/* The pass viewport is normalized [0..1]; scale it to the target's
+			 * pixel size (a single-cascade map uses the full map, a 4-cascade
+			 * CSM divides it into quadrants). */
+			int x0 = (int) (pass->viewport.c[0] * req->target->width);
+			int y0 = (int) (pass->viewport.c[1] * req->target->height);
+			int x1 = (int) (pass->viewport.c[2] * req->target->width);
+			int y1 = (int) (pass->viewport.c[3] * req->target->height);
+
+			sehle_render_context_set_view (&shadow_ctx, &pass->l2w, &pass->proj);
+			sehle_render_context_set_target (&shadow_ctx, req->target);
+			sehle_render_context_set_viewport (&shadow_ctx, x0, y0, x1, y1);
+
+			/* Depth sub-pass: cull casters against the light frustum, then write
+			 * depth only (color write off, depth bias for shadow acne). */
+			sehle_render_context_begin_frame (&shadow_ctx, 1, 0, &EleaColor4fWhite);
+			sehle_render_context_display_frame (&shadow_ctx, caster_impl, caster_inst, req->caster_mask, req->caster_stages);
+			sehle_render_context_render_shadow (&shadow_ctx);
+			sehle_render_context_finish_frame (&shadow_ctx);
+
+			/* Optional density sub-pass: re-uses the written depth read-only and
+			 * accumulates density color (stained-glass / smoke). Requires a
+			 * separate density color target sharing the shadow depth. */
+			if (pass->density && req->density_target && req->density) {
+				sehle_render_context_set_view (&shadow_ctx, &pass->l2w, &pass->proj);
+				sehle_render_context_set_target (&shadow_ctx, req->density_target);
+				sehle_render_context_set_viewport (&shadow_ctx, x0, y0, x1, y1);
+				sehle_render_context_begin_frame (&shadow_ctx, 0, 1, &EleaColor4fBlack);
+				sehle_render_context_display_frame (&shadow_ctx, caster_impl, caster_inst, req->caster_mask, req->caster_stages);
+				sehle_render_context_render_density (&shadow_ctx);
+				sehle_render_context_finish_frame (&shadow_ctx);
+			}
+		}
+	}
+
+	sehle_render_context_release (&shadow_ctx);
 }
 
 void

@@ -157,6 +157,12 @@ sehle_set_render_state (SehleRenderState *rstate)
 	} else {
 		glDisable (GL_DEPTH_TEST);
 	}
+	if (rstate->flags & SEHLE_DEPTH_BIAS) {
+		glEnable (GL_POLYGON_OFFSET_FILL);
+		glPolygonOffset (1, 4);
+	} else {
+		glDisable (GL_POLYGON_OFFSET_FILL);
+	}
 	if (rstate->flags & SEHLE_BLEND) {
 		static unsigned int equations[] = { SEHLE_BLEND_ADD, SEHLE_BLEND_SUBTRACT, SEHLE_BLEND_REVERSE_SUBTRACT, SEHLE_BLEND_MIN, SEHLE_BLEND_MAX };
 		static unsigned int functions[] = { GL_ZERO, GL_ONE, GL_SRC_COLOR, GL_ONE_MINUS_SRC_COLOR, GL_DST_COLOR, GL_ONE_MINUS_DST_COLOR, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA };
@@ -243,6 +249,16 @@ sehle_update_render_state (SehleRenderState *current_state, const SehleRenderSta
 				glDepthFunc (functions[(new_state->flags & SEHLE_DEPTH_MASK) >> SEHLE_DEPTH_SHIFT]);
 			} else {
 				glDisable (GL_DEPTH_TEST);
+			}
+			SEHLE_CHECK_ERRORS (0);
+		}
+		// Depth bias
+		if ((current_state->flags ^ new_state->flags) & SEHLE_DEPTH_BIAS) {
+			if (new_state->flags & SEHLE_DEPTH_BIAS) {
+				glEnable (GL_POLYGON_OFFSET_FILL);
+				glPolygonOffset (1, 4);
+			} else {
+				glDisable (GL_POLYGON_OFFSET_FILL);
 			}
 			SEHLE_CHECK_ERRORS (0);
 		}
@@ -338,6 +354,16 @@ sehle_update_render_flags (SehleRenderState *current_state, unsigned int flags)
 				glDepthFunc (functions[(flags & SEHLE_DEPTH_MASK) >> SEHLE_DEPTH_SHIFT]);
 			} else {
 				glDisable (GL_DEPTH_TEST);
+			}
+			SEHLE_CHECK_ERRORS (0);
+		}
+		// Depth bias
+		if ((current_state->flags ^ flags) & SEHLE_DEPTH_BIAS) {
+			if (flags & SEHLE_DEPTH_BIAS) {
+				glEnable (GL_POLYGON_OFFSET_FILL);
+				glPolygonOffset (1, 4);
+			} else {
+				glDisable (GL_POLYGON_OFFSET_FILL);
 			}
 			SEHLE_CHECK_ERRORS (0);
 		}

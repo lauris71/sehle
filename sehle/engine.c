@@ -346,7 +346,28 @@ sehle_engine_present_render_target(SehleEngine *engine, SehleRenderTarget *tgt) 
     }
 
     return sehle_vk_swapchain_present_texture(vk->swapchain, vk->post_process,
-        sehle_vk_texture_view(vtex), sehle_vk_texture_sampler(vtex));
+        sehle_vk_texture_view(vtex), sehle_vk_texture_sampler(vtex), 0);
+}
+
+unsigned int
+sehle_engine_present_texture(SehleEngine *engine, SehleTexture *tex) {
+    arikkei_return_val_if_fail(engine != NULL, 0);
+    arikkei_return_val_if_fail(engine->vk != NULL, 0);
+    arikkei_return_val_if_fail(tex != NULL, 0);
+    SehleVkEngine *vk = engine->vk;
+    if (!vk->swapchain || !vk->present_render_pass) return 0;
+
+    if (sehle_resource_is_modified(&tex->resource)) sehle_resource_build(&tex->resource);
+    if (!sehle_resource_is_ready(&tex->resource) || !tex->vk) return 0;
+    SehleVkTexture *vtex = tex->vk;
+
+    if (!vk->post_process) {
+        vk->post_process = sehle_vk_post_process_new(vk);
+        if (!vk->post_process) return 0;
+    }
+
+    return sehle_vk_swapchain_present_texture(vk->swapchain, vk->post_process,
+        sehle_vk_texture_view(vtex), sehle_vk_texture_sampler(vtex), sehle_vk_texture_is_depth(vtex));
 }
 
 #endif /* SEHLE_VULKAN */

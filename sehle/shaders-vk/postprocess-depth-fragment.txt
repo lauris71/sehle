@@ -1,0 +1,12 @@
+layout(set=0, binding=3) uniform sampler2D depthSampler;
+
+layout(location=0) in vec2 interpolatedTexCoord;
+layout(location=0) out vec4 color_fragment;
+
+void main()
+{
+	/* Sampled with a non-comparison sampler, a depth texture returns the raw
+	 * depth in the red channel; display it as grayscale for debug. */
+	float d = texture(depthSampler, interpolatedTexCoord).r;
+	color_fragment = vec4(d, d, d, 1.0);
+}

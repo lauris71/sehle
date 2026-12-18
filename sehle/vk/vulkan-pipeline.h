@@ -112,15 +112,23 @@ typedef struct _SehleVkObjectParams {
 #define SEHLE_VK_LIGHT_APPLY_OFFSET_DIRECT 208
 #define SEHLE_VK_LIGHT_APPLY_OFFSET_POINT_ATTN 224
 #define SEHLE_VK_LIGHT_APPLY_OFFSET_SPOT_ATTN 240
-/* Total size of the light push-constant block (spot_attn end = 240 + 16). */
-#define SEHLE_VK_PUSH_LIGHT_SIZE 256
+/* Shadow lookup data appended to the SehleParams push block (used when
+ * HAS_SHADOW): eye2shadow[4] mat4 (std430 array stride 64) then splits[4]
+ * float (std430 contiguous). Declared unconditionally so the layout is stable
+ * across program variants. */
+#define SEHLE_VK_LIGHT_APPLY_OFFSET_EYE2SHADOW 256
+#define SEHLE_VK_LIGHT_APPLY_OFFSET_SPLITS 512
+/* Total size of the light push-constant block (spot_attn end + 4*64 + 4*4*4). */
+#define SEHLE_VK_PUSH_LIGHT_SIZE 528
 
-/* Descriptor bindings for the light program's descriptor set (GBuffer
- * samplers only; the per-light SehleParams live in push constants). */
+/* Descriptor bindings for the light program's descriptor set (GBuffer samplers
+ * 0..3, plus shadow/density 5/6; binding 4 is a reserved gap). */
 #define SEHLE_VK_LIGHT_BINDING_DEPTH 0
 #define SEHLE_VK_LIGHT_BINDING_NORMAL 1
 #define SEHLE_VK_LIGHT_BINDING_ALBEDO 2
 #define SEHLE_VK_LIGHT_BINDING_SPECULAR 3
+#define SEHLE_VK_LIGHT_BINDING_SHADOW 5
+#define SEHLE_VK_LIGHT_BINDING_DENSITY 6
 #define SEHLE_VK_LIGHT_NUM_SAMPLERS 4
 
 /* Create the shared descriptor set layout, pipeline layout and the frame/light/

@@ -29,6 +29,7 @@ struct _SehleVkRenderTarget {
 	VkAttachmentLoadOp depth_load_op;
 	VkAttachmentStoreOp depth_store_op;
 	unsigned int read_only_depth;
+	unsigned int depth_sample;
 };
 
 SehleVkRenderTarget *
@@ -117,7 +118,10 @@ create_render_pass (SehleVkRenderTarget *rt)
 		a->initialLayout = (rt->depth_load_op == VK_ATTACHMENT_LOAD_OP_LOAD)
 			? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
 			: VK_IMAGE_LAYOUT_UNDEFINED;
-		a->finalLayout = rt->read_only_depth
+		/* Final layout is read-only whenever the depth is later sampled either
+		 * as a write-disabled attachment (read_only_depth) or purely as a
+		 * shadow-map texture (depth_sample). */
+		a->finalLayout = (rt->read_only_depth || rt->depth_sample)
 			? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
 			: VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 	}
@@ -126,6 +130,10 @@ create_render_pass (SehleVkRenderTarget *rt)
 
 	if (depth_index != VK_ATTACHMENT_UNUSED) {
 		depth_ref.attachment = depth_index;
+		/* The subpass reference is read-only only when depth is *tested but not
+		 * written* (read_only_depth); a depth_sample pass still writes, so it
+		 * uses the ordinary attachment layout during the subpass even though
+		 * its final layout will be read-only. */
 		depth_ref.layout = rt->read_only_depth
 			? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
 			: VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
@@ -210,14 +218,14 @@ sehle_vk_render_target_configure (SehleVkRenderTarget *rt,
 	const VkFormat *color_formats, const VkImageView *color_views,
 	VkFormat depth_format, VkImageView depth_view,
 	VkAttachmentLoadOp depth_load_op, VkAttachmentStoreOp depth_store_op,
-	unsigned int read_only_depth)
+	unsigned int read_only_depth, unsigned int depth_sample)
 {
 	if (!rt) return;
 
 	/* A render pass rebuild also invalidates the framebuffer. */
 	int format_changed = (rt->n_colors != n_colors) || (rt->depth_format != depth_format)
 		|| (rt->depth_load_op != depth_load_op) || (rt->depth_store_op != depth_store_op)
-		|| (rt->read_only_depth != read_only_depth);
+		|| (rt->read_only_depth != read_only_depth) || (rt->depth_sample != depth_sample);
 	if (!format_changed) {
 		for (unsigned int i = 0; i < n_colors; i++) {
 			if (rt->color_formats[i] != color_formats[i]) { format_changed = 1; break; }
@@ -244,6 +252,7 @@ sehle_vk_render_target_configure (SehleVkRenderTarget *rt,
 		rt->depth_load_op = depth_load_op;
 		rt->depth_store_op = depth_store_op;
 		rt->read_only_depth = read_only_depth;
+		rt->depth_sample = depth_sample;
 		rt->width = width;
 		rt->height = height;
 		if (!create_render_pass (rt)) return;

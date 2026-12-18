@@ -229,9 +229,18 @@ sehle_vk_light_set_sampler (SehleVkEngine *vk, unsigned int binding, SehleTextur
 		}
 		if (sehle_resource_is_ready (&tex->resource) && tex->vk) {
 			view = sehle_vk_texture_view (tex->vk);
-			sampler = sehle_vk_texture_sampler (tex->vk);
-			if (sehle_vk_texture_is_depth (tex->vk)) {
+			if (binding == SEHLE_VK_LIGHT_BINDING_SHADOW) {
+				/* Shadow map sampled as a plain sampler2D (manual depth comparison
+				 * in the shader). MoltenVK has no mutable comparison samplers, so
+				 * a compare sampler is not available. Depth texture in the
+				 * read-only depth layout returns the raw depth in .r. */
+				sampler = sehle_vk_texture_sampler (tex->vk);
 				layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+			} else {
+				sampler = sehle_vk_texture_sampler (tex->vk);
+				if (sehle_vk_texture_is_depth (tex->vk)) {
+					layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+				}
 			}
 		}
 	}

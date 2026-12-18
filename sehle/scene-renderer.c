@@ -14,7 +14,6 @@
 
 #include <az/extend.h>
 
-#include <sehle/light-directional.h>
 #include <sehle/render-target.h>
 #include <sehle/render-target-deferred.h>
 #include <sehle/render-target-texture.h>
@@ -52,16 +51,6 @@ static void
 scene_renderer_shutdown (AZObject *object)
 {
 	SehleSceneRenderer *rend = SEHLE_SCENE_RENDERER (object);
-	for (unsigned int i = 0; i < SEHLE_SCENE_RENDERER_MAX_SHADOWS; i++) {
-		if (rend->shadows[i]) {
-			az_object_unref (AZ_OBJECT (rend->shadows[i]));
-			rend->shadows[i] = NULL;
-		}
-	}
-	if (rend->density) {
-		az_object_unref (AZ_OBJECT (rend->density));
-		rend->density = NULL;
-	}
 	for (unsigned int i = 0; i < SEHLE_SCENE_RENDERER_MAX_REFLECTIONS; i++) {
 		if (rend->mirror[i]) {
 			az_object_unref (AZ_OBJECT (rend->mirror[i]));
@@ -81,7 +70,6 @@ scene_renderer_shutdown (AZObject *object)
 		}
 	}
 	sehle_render_context_release (&rend->ctx_fb);
-	sehle_render_context_release (&rend->ctx_sb);
 	rend->engine = NULL;
 }
 
@@ -95,7 +83,6 @@ sehle_scene_renderer_new (SehleEngine *engine, unsigned int width, unsigned int 
 	rend->viewport_height = height;
 
 	sehle_render_context_setup (&rend->ctx_fb, engine);
-	sehle_render_context_setup (&rend->ctx_sb, engine);
 	/* GBuffer */
 	SEHLE_CHECK_ERRORS (0);
 	rend->targets[SEHLE_SCENE_RENDERER_TARGET_GBUFFER] = (SehleRenderTarget *) sehle_render_target_deferred_new (engine, width, height);
@@ -123,17 +110,9 @@ sehle_scene_renderer_new (SehleEngine *engine, unsigned int width, unsigned int 
 	rend->textures[SEHLE_SCENE_RENDERER_FBUF_DEPTH] = sehle_render_target_texture_get_depth ((SehleRenderTargetTexture *) rend->targets[SEHLE_SCENE_RENDERER_TARGET_FRAMEBUFFER]);
 	SEHLE_CHECK_ERRORS (0);
 
-	/* Shadow and density */
-	rend->targets[SEHLE_SCENE_RENDERER_TARGET_SHADOW] = (SehleRenderTarget *) sehle_render_target_texture_new (engine, 2048, 2048, SEHLE_TEXTURE_RGBA, SEHLE_TEXTURE_U8, 1, 1);
-	SEHLE_CHECK_ERRORS (0);
-	for (int i = 0; i < SEHLE_SCENE_RENDERER_MAX_SHADOWS - 1; i++) {
-		rend->shadows[i] = sehle_render_target_texture_replace_depth ((SehleRenderTargetTexture *) rend->targets[SEHLE_SCENE_RENDERER_TARGET_SHADOW], NULL);
-		SEHLE_CHECK_ERRORS (0);
-	}
-	rend->shadows[SEHLE_SCENE_RENDERER_MAX_SHADOWS - 1] = sehle_render_target_texture_get_depth ((SehleRenderTargetTexture *) rend->targets[SEHLE_SCENE_RENDERER_TARGET_SHADOW]);
-	SEHLE_CHECK_ERRORS (0);
-	rend->density = sehle_render_target_texture_get_color ((SehleRenderTargetTexture *) rend->targets[SEHLE_SCENE_RENDERER_TARGET_SHADOW]);
-	SEHLE_CHECK_ERRORS (0);
+	/* Shadow maps are owned per-light (created lazily by each light's
+	 * render_shadow describe step) and rendered via the render-context shadow
+	 * prepass inside render_colors, so no shared shadow pool is needed here. */
 
 	return rend;
 }
@@ -205,6 +184,12 @@ sehle_scene_renderer_render_colors (SehleSceneRenderer *rend, const float area[]
 	if (clip_plane) rend->ctx_fb.clip_plane = *clip_plane;
 	sehle_render_context_set_target (&rend->ctx_fb, rend->targets[SEHLE_SCENE_RENDERER_TARGET_GBUFFER]);
 	sehle_render_context_set_viewport (&rend->ctx_fb, gi[0], gi[1], gi[2], gi[3]);
+	/* Shadow prepass: collect requests from shadow-casting lights (STAGE_SHADOW)
+	 * and render their depth maps before the gbuffer pass, so the light pass can
+	 * simply sample the pre-written textures. */
+	sehle_render_context_shadow_begin (&rend->ctx_fb);
+	sehle_render_context_display_frame (&rend->ctx_fb, impl, inst, SEHLE_SCENE_RENDERER_LIGHTS, SEHLE_STAGE_SHADOW);
+	sehle_render_context_render_shadows (&rend->ctx_fb, impl, inst);
 	/* Clear everything */
 	sehle_render_context_begin_frame (&rend->ctx_fb, 1, 1, &EleaColor4fTransparent);
 	/* Opaque layer objects to GBuffer */
@@ -271,105 +256,4 @@ sehle_scene_renderer_render_colors (SehleSceneRenderer *rend, const float area[]
 
 	rend->root.impl = NULL;
 	rend->root.inst = NULL;
-}
-
-void
-sehle_scene_renderer_render_directional_shadow (SehleSceneRenderer *rend, SehleDirectionalLightInstance *dirl, SehleRenderContext *ctx)
-{
-	// Calculate projection matrices
-	// Camera hexahedron in view space
-	EleaVec3f corners[8];
-	elea_mat4x4f_get_corners_of_rev_projection (corners, &ctx->rproj);
-	//ctx->rprojection.getCornersofReverseProjection (corners, Elea::Matrix4x4fIdentity);
-	// fixme: Split
-	// Transform to light space
-	// First orient light to view axis
-	EleaVec3f p1;
-	elea_mat3x4f_get_translation (&p1, &ctx->v2w);
-	EleaVec3f p0;
-	elea_mat3x4f_get_col_vec (&p0, &dirl->light_inst.l2w, 2);
-	p0 = elea_vec3f_add (p1, p0);
-	EleaVec3f up;
-	elea_mat3x4f_get_col_vec (&up, &ctx->v2w, 2);
-	EleaMat3x4f l2w;
-	elea_mat3x4f_set_look_at (&l2w, &p0, &p1, &up);
-	// EleaMat3x4f l2w = light->l2w;
-	EleaMat3x4f w2l;
-	elea_mat3x4f_invert_normalized (&w2l, &l2w);
-	EleaMat3x4f v2l;
-	elea_mat3x4f_multiply (&v2l, &w2l, &ctx->v2w);
-
-	// Determine relative splits
-	float near = -corners[0].z;
-	float far = -corners[4].z;
-	float beta = 0.002f;
-	float rsplits[5];
-	for (int i = 0; i < 5; i++) {
-		float factor = i / 4.0f;
-		float s0 = factor;
-		float s1 = near * (expf (factor * (logf (far) - logf (near))) - 1) / (far - near);
-		rsplits[i] = beta * s0 + (1 - beta) * s1;
-		//rsplits[i] = beta * factor + (1 - beta) * near * (expf (factor * (logf (far) - logf (near))) - 1) / (far - near);
-	}
-	EleaMat4x4f shadow_proj[4];
-	/* Split Z in viewspace coordinates */
-	float split_z[3];
-	for (int i = 0; i < 4; i++) {
-		// Calculate subfrustum corners
-		EleaVec3f c[8];
-		for (int j = 0; j < 4; j++) {
-			EleaVec3f d, s;
-			d = elea_vec3f_sub (corners[4 + j], corners[j]);
-			s = elea_vec3f_mul (d, rsplits[i]);
-			c[j] = elea_vec3f_add (corners[j], s);
-			s = elea_vec3f_mul (d, rsplits[i + 1]);
-			c[4 + j] = elea_vec3f_add (corners[j], s);
-		}
-		// Absolute (negative) split position
-		if (i < 3) split_z[i] = c[4].z;
-		// Subfrustum bounding box in light space
-		EleaAABox3f bbox = EleaAABox3fEmpty;
-		for (unsigned int j = 0; j < 8; j++) {
-			elea_aabox3f_grow_p_mat (&bbox, &bbox, &c[j], &v2l);
-		}
-		// fixme: Should determine light distance from clipped scene bbox
-		float lightdistance = 1000;
-		elea_mat4x4f_set_ortho (&shadow_proj[i], bbox.c[0], bbox.c[3], bbox.c[1], bbox.c[4], -bbox.c[5] - lightdistance, -bbox.c[2]);
-	}
-
-	int shadowidx = 0;
-	// fixme: Can we simply clean shadow texture without replacing? (Lauris)
-	az_object_ref (AZ_OBJECT (rend->shadows[shadowidx]));
-	SehleTexture2D *shadow = sehle_render_target_texture_replace_depth ((SehleRenderTargetTexture *) rend->targets[SEHLE_SCENE_RENDERER_TARGET_SHADOW], rend->shadows[shadowidx]);
-	az_object_unref (AZ_OBJECT (shadow));
-	// fixme: Update l2w in Miletos::Light
-	sehle_render_context_reset (&rend->ctx_sb);
-	sehle_render_context_set_view (&rend->ctx_sb, &l2w, &shadow_proj[0]);
-	sehle_render_context_set_target (&rend->ctx_sb, rend->targets[SEHLE_SCENE_RENDERER_TARGET_SHADOW]);
-	sehle_render_context_set_viewport (&rend->ctx_sb, 0, 0, rend->targets[SEHLE_SCENE_RENDERER_TARGET_SHADOW]->width, rend->targets[SEHLE_SCENE_RENDERER_TARGET_SHADOW]->height);
-#if 1
-	/* fixme: The light shadow mask belong to AosoraLight once we have nested interfaces (Lauris) */
-	sehle_render_context_begin_frame (&rend->ctx_sb, 1, 1, &EleaColor4fWhite);
-	rend->ctx_sb.lodBias = 1.0f;
-	for (int i = 0; i < 4; i++) {
-		int vpx = (i % 2) * rend->shadows[shadowidx]->width / 2;
-		int vpy = (i / 2) * rend->shadows[shadowidx]->height / 2;
-		sehle_render_context_set_view (&rend->ctx_sb, &l2w, &shadow_proj[i]);
-		sehle_render_context_set_viewport (&rend->ctx_sb, vpx, vpy, vpx + rend->shadows[shadowidx]->width / 2, vpy + rend->shadows[shadowidx]->height / 2);
-		if (i < 2) {
-			sehle_render_context_display_frame (&rend->ctx_sb, rend->root.impl, rend->root.inst, SEHLE_SCENE_RENDERER_SHADOW | SEHLE_SCENE_RENDERER_DENSITY, SEHLE_STAGE_SOLID | SEHLE_STAGE_TRANSPARENT);
-			sehle_render_context_render_shadow (&rend->ctx_sb);
-			sehle_render_context_render_density (&rend->ctx_sb);
-		} else {
-			sehle_render_context_display_frame (&rend->ctx_sb, rend->root.impl, rend->root.inst, SEHLE_SCENE_RENDERER_SHADOW, SEHLE_STAGE_SOLID);
-			sehle_render_context_render_shadow (&rend->ctx_sb);
-			//sehle_render_context_render_density (&rend->ctx_sb);
-		}
-		sehle_render_context_finish_frame (&rend->ctx_sb);
-	}
-#endif
-	sehle_directional_light_set_shadow_matrices (dirl, &ctx->v2w, &l2w, shadow_proj, split_z);
-	/* fixme: Sort this out (Lauris) */
-	sehle_light_instance_set_shadow_texture (&dirl->light_inst, &rend->shadows[shadowidx]->texture, &rend->density->texture);
-	sehle_render_context_end (&rend->ctx_sb);
 }

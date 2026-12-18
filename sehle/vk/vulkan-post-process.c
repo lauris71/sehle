@@ -21,14 +21,17 @@ struct _SehleVkPostProcess {
 	SehleVkEngine *vk;
 
 	SehleVkShader *vert;
-	SehleVkShader *frag;
+	SehleVkShader *frag;      /* color pass-through */
+	SehleVkShader *frag_depth; /* depth -> grayscale debug */
 
-	VkPipeline pipeline;
+	VkPipeline pipeline;       /* color */
+	VkPipeline pipeline_depth; /* depth */
 	VkRenderPass render_pass;
 
 	VkDescriptorSet descriptor_set;
 	VkImageView view;
 	VkSampler sampler;
+	unsigned int depth_mode;
 };
 
 /* Compile a fixed shader from the embedded dictionary (shaders-vk/). The
@@ -67,7 +70,8 @@ sehle_vk_post_process_new (SehleVkEngine *vk)
 
 	pp->vert = compile_shader (vk, SEHLE_SHADER_VERTEX, "fullscreen-triangle.txt");
 	pp->frag = compile_shader (vk, SEHLE_SHADER_FRAGMENT, "postprocess-color-fragment.txt");
-	if (!pp->vert || !pp->frag) goto error;
+	pp->frag_depth = compile_shader (vk, SEHLE_SHADER_FRAGMENT, "postprocess-depth-fragment.txt");
+	if (!pp->vert || !pp->frag || !pp->frag_depth) goto error;
 
 	/* Allocate a descriptor set for the color sampler (binding 1) from the
 	 * engine's pool using the shared descriptor set layout. */
@@ -95,26 +99,32 @@ sehle_vk_post_process_delete (SehleVkPostProcess *pp)
 	if (!pp) return;
 	SehleVkEngine *vk = pp->vk;
 	if (pp->pipeline != VK_NULL_HANDLE) vkDestroyPipeline (vk->device, pp->pipeline, NULL);
+	if (pp->pipeline_depth != VK_NULL_HANDLE) vkDestroyPipeline (vk->device, pp->pipeline_depth, NULL);
 	if (pp->descriptor_set != VK_NULL_HANDLE) {
 		vkFreeDescriptorSets (vk->device, vk->descriptor_pool, 1, &pp->descriptor_set);
 	}
 	if (pp->vert) sehle_vk_shader_delete (pp->vert);
 	if (pp->frag) sehle_vk_shader_delete (pp->frag);
+	if (pp->frag_depth) sehle_vk_shader_delete (pp->frag_depth);
 	free (pp);
 }
 
 unsigned int
-sehle_vk_post_process_ensure_pipeline (SehleVkPostProcess *pp, VkRenderPass render_pass)
+sehle_vk_post_process_ensure_pipeline (SehleVkPostProcess *pp, VkRenderPass render_pass, unsigned int depth_mode)
 {
 	SehleVkEngine *vk = pp->vk;
 
-	if (pp->pipeline != VK_NULL_HANDLE && pp->render_pass == render_pass) return 1;
+	VkPipeline *slot = depth_mode ? &pp->pipeline_depth : &pp->pipeline;
+	if (*slot != VK_NULL_HANDLE && pp->render_pass == render_pass) return 1;
 
-	if (pp->pipeline != VK_NULL_HANDLE) {
-		vkDestroyPipeline (vk->device, pp->pipeline, NULL);
-		pp->pipeline = VK_NULL_HANDLE;
+	/* Only destroy the given mode's pipeline when the render pass changes. */
+	if (pp->render_pass != render_pass) {
+		if (pp->pipeline != VK_NULL_HANDLE) { vkDestroyPipeline (vk->device, pp->pipeline, NULL); pp->pipeline = VK_NULL_HANDLE; }
+		if (pp->pipeline_depth != VK_NULL_HANDLE) { vkDestroyPipeline (vk->device, pp->pipeline_depth, NULL); pp->pipeline_depth = VK_NULL_HANDLE; }
 	}
 	pp->render_pass = render_pass;
+
+	SehleVkShader *frag = depth_mode ? pp->frag_depth : pp->frag;
 
 	VkPipelineShaderStageCreateInfo stages[2];
 	memset (stages, 0, sizeof (stages));
@@ -124,7 +134,7 @@ sehle_vk_post_process_ensure_pipeline (SehleVkPostProcess *pp, VkRenderPass rend
 	stages[0].pName = "main";
 	stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
 	stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-	stages[1].module = sehle_vk_shader_module (pp->frag);
+	stages[1].module = sehle_vk_shader_module (frag);
 	stages[1].pName = "main";
 
 	VkPipelineVertexInputStateCreateInfo vertex_input;
@@ -203,27 +213,29 @@ sehle_vk_post_process_ensure_pipeline (SehleVkPostProcess *pp, VkRenderPass rend
 	info.renderPass = render_pass;
 	info.subpass = 0;
 
-	VkResult result = vkCreateGraphicsPipelines (vk->device, VK_NULL_HANDLE, 1, &info, NULL, &pp->pipeline);
+	VkResult result = vkCreateGraphicsPipelines (vk->device, VK_NULL_HANDLE, 1, &info, NULL, slot);
 	if (result != VK_SUCCESS) {
 		fprintf (stderr, "SehleVulkan: post-process vkCreateGraphicsPipelines failed: %d\n", (int) result);
-		pp->render_pass = VK_NULL_HANDLE;
 		return 0;
 	}
 	return 1;
 }
 
 void
-sehle_vk_post_process_bind_texture (SehleVkPostProcess *pp, VkImageView view, VkSampler sampler)
+sehle_vk_post_process_bind_texture (SehleVkPostProcess *pp, VkImageView view, VkSampler sampler, unsigned int depth_mode)
 {
-	if (pp->view == view && pp->sampler == sampler) return;
+	if (pp->view == view && pp->sampler == sampler && pp->depth_mode == depth_mode) return;
 	pp->view = view;
 	pp->sampler = sampler;
+	pp->depth_mode = depth_mode;
 
 	VkDescriptorImageInfo image_info;
 	memset (&image_info, 0, sizeof (image_info));
 	image_info.sampler = sampler;
 	image_info.imageView = view;
-	image_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	image_info.imageLayout = depth_mode
+		? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+		: VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
 	VkWriteDescriptorSet write;
 	memset (&write, 0, sizeof (write));
@@ -242,7 +254,8 @@ void
 sehle_vk_post_process_record (SehleVkPostProcess *pp, VkCommandBuffer cmd, VkExtent2D extent)
 {
 	SehleVkEngine *vk = pp->vk;
-	if (pp->pipeline == VK_NULL_HANDLE) return;
+	VkPipeline pipeline = pp->depth_mode ? pp->pipeline_depth : pp->pipeline;
+	if (pipeline == VK_NULL_HANDLE) return;
 
 	VkViewport viewport;
 	viewport.x = 0.0f;
@@ -259,7 +272,7 @@ sehle_vk_post_process_record (SehleVkPostProcess *pp, VkCommandBuffer cmd, VkExt
 	scissor.extent = extent;
 	vkCmdSetScissor (cmd, 0, 1, &scissor);
 
-	vkCmdBindPipeline (cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pp->pipeline);
+	vkCmdBindPipeline (cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
 	vkCmdBindDescriptorSets (cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk->pipeline_layout,
 		0, 1, &pp->descriptor_set, 0, NULL);
 	vkCmdDraw (cmd, 3, 1, 0, 0);

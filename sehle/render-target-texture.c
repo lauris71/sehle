@@ -77,12 +77,12 @@ render_target_texture_build (SehleResource *res)
 #ifdef SEHLE_VULKAN
 	render_target_texture_build_vk (ttex);
 #else
-	if ((ttex->texture_format != SEHLE_TEXTURE_RGB) && (ttex->texture_format != SEHLE_TEXTURE_RGBA)) {
+	if (ttex->texcolor && (ttex->texture_format != SEHLE_TEXTURE_RGB) && (ttex->texture_format != SEHLE_TEXTURE_RGBA)) {
 		fprintf (stderr, "render_target_texture_build: Invalid texture format (%u)\n", ttex->texture_format);
 		sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_INVALID);
 		return;
 	}
-	if ((ttex->channel_format != SEHLE_TEXTURE_U8) && (ttex->channel_format != SEHLE_TEXTURE_F16)) {
+	if (ttex->texcolor && (ttex->channel_format != SEHLE_TEXTURE_U8) && (ttex->channel_format != SEHLE_TEXTURE_F16)) {
 		fprintf (stderr, "render_target_texture_build: Invalid channel format (%u)\n", ttex->channel_format);
 		sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_INVALID);
 		return;
@@ -197,7 +197,7 @@ render_target_texture_build_vk (SehleRenderTargetTexture *ttex)
 		depth_format, depth_view,
 		ttex->depth_read_only ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR,
 		ttex->depth_read_only ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE,
-		ttex->depth_read_only);
+		ttex->depth_read_only, ttex->depth_sample);
 
 	sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_READY);
 }
@@ -277,6 +277,16 @@ SehleRenderTargetTexture *
 sehle_render_target_texture_new_tex (SehleEngine *engine, SehleTexture2D *texture, unsigned int has_depth, unsigned int has_depth_texture)
 {
 	return sehle_render_target_texture_new_full (engine, texture->width, texture->height, 1, texture, texture->texture.format, texture->texture.chtype, has_depth, has_depth_texture, NULL, SEHLE_TEXTURE_DEPTH_STENCIL, SEHLE_TEXTURE_D24);
+}
+
+SehleRenderTargetTexture *
+sehle_render_target_texture_new_depth (SehleEngine *engine, unsigned int width, unsigned int height, SehleTexture2D *depth_texture)
+{
+	SehleRenderTargetTexture *ttex = sehle_render_target_texture_new_full (engine, width, height,
+		0, NULL, 0, 0,
+		1, 1, depth_texture, SEHLE_TEXTURE_DEPTH, SEHLE_TEXTURE_D24);
+	if (ttex) ttex->depth_sample = 1;
+	return ttex;
 }
 
 SehleTexture2D *

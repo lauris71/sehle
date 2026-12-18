@@ -46,14 +46,20 @@ void sehle_vk_render_target_delete (SehleVkRenderTarget *rt);
  * attachment; color_formats/color_views are only consulted for the first
  * n_colors entries.
  *
- * When read_only_depth is set, the depth attachment is placed in
- * VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL for the whole subpass so the same
- * image can be simultaneously used as a (write-disabled) depth-test attachment
- * and sampled in the fragment shader. This requires the bound pipeline to have
- * depthWriteEnable == VK_FALSE (the light-volume pass clears SEHLE_DEPTH_WRITE)
- * and the matching sampled-image descriptor to declare the same read-only
- * depth layout. This is the deferred-lighting path that avoids copying the
- * shared GBuffer depth texture.
+ * read_only_depth: the depth attachment reference is placed in
+ * VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL for the whole subpass so the
+ * same image is simultaneously a (write-disabled) depth-test attachment and a
+ * sampled shader resource. Requires the bound pipeline to have
+ * depthWriteEnable == VK_FALSE (the deferred light / density passes clear
+ * SEHLE_DEPTH_WRITE) and a matching sampled-image descriptor declaring the
+ * same read-only depth layout. Used to share the GBuffer/shadow depth without
+ * copying.
+ *
+ * depth_sample: the depth attachment itself is written this pass, but its
+ * FINAL layout is VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL so it can be
+ * sampled by a later pass (shadow maps). The subpass reference stays
+ * DEPTH_STENCIL_ATTACHMENT_OPTIMAL (writing is allowed). Ignored when
+ * read_only_depth is also set (read-only wins).
  */
 void sehle_vk_render_target_configure (SehleVkRenderTarget *rt,
 	unsigned int width, unsigned int height,
@@ -61,7 +67,7 @@ void sehle_vk_render_target_configure (SehleVkRenderTarget *rt,
 	const VkFormat *color_formats, const VkImageView *color_views,
 	VkFormat depth_format, VkImageView depth_view,
 	VkAttachmentLoadOp depth_load_op, VkAttachmentStoreOp depth_store_op,
-	unsigned int read_only_depth);
+	unsigned int read_only_depth, unsigned int depth_sample);
 
 VkRenderPass sehle_vk_render_target_pass (SehleVkRenderTarget *rt);
 VkFramebuffer sehle_vk_render_target_framebuffer (SehleVkRenderTarget *rt);

@@ -38,6 +38,10 @@ extern "C" {
 #define SEHLE_DEPTH_TEST 16
 #define SEHLE_BLEND 32
 
+/* Depth bias (polygon offset) for shadow acne. Placed at bit 12 to avoid the
+ * packed depth-function (6..8) and blend (9..11, 14..21) sub-fields. */
+#define SEHLE_DEPTH_BIAS 4096
+
 /* Depth functions */
 /* We force state zero to be default */
 #define SEHLE_DEPTH_SHIFT 6
