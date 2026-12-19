@@ -188,7 +188,7 @@ sehle_scene_renderer_render_colors (SehleSceneRenderer *rend, const float area[]
 	 * and render their depth maps before the gbuffer pass, so the light pass can
 	 * simply sample the pre-written textures. */
 	sehle_render_context_shadow_begin (&rend->ctx_fb);
-	sehle_render_context_display_frame (&rend->ctx_fb, impl, inst, SEHLE_SCENE_RENDERER_LIGHTS, SEHLE_STAGE_SHADOW);
+	sehle_render_context_display_frame (&rend->ctx_fb, impl, inst, SEHLE_SCENE_RENDERER_OPAQUE | SEHLE_SCENE_RENDERER_TRANSPARENT, SEHLE_STAGE_SHADOW);
 	sehle_render_context_render_shadows (&rend->ctx_fb, impl, inst);
 	/* Clear everything */
 	sehle_render_context_begin_frame (&rend->ctx_fb, 1, 1, &EleaColor4fTransparent);

@@ -158,6 +158,17 @@ struct _SehleLightImplementation {
 	 * sehle_light_get_shadow_texture lazily creates a private per-light depth
 	 * target instead. */
 	SehleTexture2D *(* get_shadow_texture) (SehleLightImplementation *impl, SehleLightInstance *inst, SehleRenderContext *ctx, SehleRenderTarget **target_out);
+	/* Refit one shadow pass and update that pass's shadow *lookup* matrices
+	 * (directional v2s[pass_index] etc.) after its casters have been collected.
+	 * Called by sehle_render_context_render_shadows once per pass, right after
+	 * the caster display walk, with the world-space union of that pass's caster
+	 * bboxes and before the pass is rasterized. The light tightens the pass
+	 * projection's near plane to the closest caster (safe here: the render list
+	 * was culled against the loose projection) and writes pass->proj + its own
+	 * lookup state in place. NULL means "no refit" (point/spot lights keep their
+	 * scheduled projections). */
+	void (* set_shadow_lookup) (SehleLightImplementation *impl, SehleLightInstance *inst, SehleRenderContext *ctx,
+		SehleShadowPass *pass, unsigned int pass_index, const EleaAABox3f *caster_bbox);
 };
 
 struct _SehleLightClass {

@@ -127,6 +127,9 @@ struct _SehleShadowPass {
 
 struct _SehleShadowRequest {
 	SehleLightInstance *light;
+	/* Light implementation that scheduled this request (used to invoke the
+	 * set_shadow_lookup refit after casters are collected). */
+	SehleLightImplementation *light_impl;
 	/* Depth(-only) render target, written by the shadow passes. */
 	SehleRenderTarget *target;
 	/* Result depth texture, written by the shadow passes and sampled later. */

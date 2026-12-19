@@ -34,6 +34,10 @@ struct _SehleDirectionalLightInstance {
 	 * scene as the shadow camera sees it"). */
 	EleaMat3x4f shadow_view;
 	EleaMat4x4f shadow_projection;
+	/* Per-cascade shadow-space receiver bbox, captured at schedule time and
+	 * reused by set_shadow_lookup to refit each pass's near plane to the closest
+	 * caster once casters have been collected. */
+	EleaAABox3f receiver_bbox[4];
 };
 
 struct _SehleDirectionalLightImplementation {
@@ -52,8 +56,6 @@ extern SehleDirectionalLightClass *sehle_directional_light_class;
 #endif
 
 void sehle_directional_light_setup (SehleDirectionalLightInstance *dlight, SehleEngine *engine, float priority, unsigned int num_splits);
-
-void sehle_directional_light_set_shadow_matrices (SehleDirectionalLightInstance *dlight, EleaMat3x4f *v2w, EleaMat3x4f *l2w, EleaMat4x4f shadow_projections[], float splits[]);
 
 #ifdef __cplusplus
 };

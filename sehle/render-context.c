@@ -13,6 +13,7 @@ static const int debug = 0;
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 
 #include "GL/glew.h"
 
@@ -644,6 +645,19 @@ sehle_render_context_schedule_shadow (SehleRenderContext *ctx, const SehleShadow
 	ctx->shadow_requests[ctx->n_shadow_requests++] = *request;
 }
 
+/* A renderable bbox is usable for the caster union if it is finite and has a
+ * positive extent. Lights advertise an infinite bbox and must be skipped. */
+static unsigned int
+aabox_caster_usable (const EleaAABox3f *bb)
+{
+	if (!bb) return 0;
+	if (!(bb->c[0] < bb->c[3]) || !(bb->c[1] < bb->c[4]) || !(bb->c[2] < bb->c[5])) return 0;
+	for (int i = 0; i < 6; i++) {
+		if (!isfinite (bb->c[i])) return 0;
+	}
+	return 1;
+}
+
 void
 sehle_render_context_render_shadows (SehleRenderContext *ctx,
 	SehleRenderableImplementation *caster_impl, SehleRenderableInstance *caster_inst)
@@ -671,20 +685,42 @@ sehle_render_context_render_shadows (SehleRenderContext *ctx,
 			int x1 = (int) (pass->viewport.c[2] * req->target->width);
 			int y1 = (int) (pass->viewport.c[3] * req->target->height);
 
+			/* Display casters against the loose projection (near plane pulled in
+			 * by a caster margin at schedule time) so close casters are not culled
+			 * out; the light then refits the near plane to the closest caster. */
 			sehle_render_context_set_view (&shadow_ctx, &pass->l2w, &pass->proj);
 			sehle_render_context_set_target (&shadow_ctx, req->target);
 			sehle_render_context_set_viewport (&shadow_ctx, x0, y0, x1, y1);
-
-			/* Depth sub-pass: cull casters against the light frustum, then write
-			 * depth only (color write off, depth bias for shadow acne). */
 			sehle_render_context_begin_frame (&shadow_ctx, 1, 0, &EleaColor4fWhite);
 			sehle_render_context_display_frame (&shadow_ctx, caster_impl, caster_inst, req->caster_mask, req->caster_stages);
+
+			/* Union this pass's caster bboxes and refit its projection + lookup
+			 * matrices. Tightening near only is safe: the list was culled against
+			 * the loose projection, so it is a superset of the tight frustum. */
+			if (req->light_impl && req->light_impl->set_shadow_lookup) {
+				EleaAABox3f caster = EleaAABox3fEmpty;
+				for (unsigned int i = 0; i < shadow_ctx.render_list.length; i++) {
+					SehleRenderListEntry *entry = &shadow_ctx.render_list.entries[i];
+					const EleaAABox3f *bb = &entry->renderable.inst->bbox;
+					if (!aabox_caster_usable (bb)) continue;
+					if (elea_aabox3f_is_empty (&caster)) {
+						caster = *bb;
+					} else {
+						elea_aabox3f_union (&caster, &caster, bb);
+					}
+				}
+				req->light_impl->set_shadow_lookup (req->light_impl, req->light, ctx, pass, p, &caster);
+			}
+
+			/* Re-apply the (possibly refit) projection and rasterize depth. */
+			sehle_render_context_set_view (&shadow_ctx, &pass->l2w, &pass->proj);
 			sehle_render_context_render_shadow (&shadow_ctx);
 			sehle_render_context_finish_frame (&shadow_ctx);
 
 			/* Optional density sub-pass: re-uses the written depth read-only and
 			 * accumulates density color (stained-glass / smoke). Requires a
-			 * separate density color target sharing the shadow depth. */
+			 * separate density color target sharing the shadow depth; it uses the
+			 * already-refit projection. */
 			if (pass->density && req->density_target && req->density) {
 				sehle_render_context_set_view (&shadow_ctx, &pass->l2w, &pass->proj);
 				sehle_render_context_set_target (&shadow_ctx, req->density_target);

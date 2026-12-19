@@ -143,6 +143,7 @@ light_implementation_init (SehleLightImplementation *impl)
 	impl->setup_forward = NULL;
 	impl->render_shadow = NULL;
 	impl->get_shadow_texture = NULL;
+	impl->set_shadow_lookup = NULL;
 }
 
 static void

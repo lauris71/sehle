@@ -149,6 +149,7 @@ typedef struct _SehleDirectionalLightInstance SehleDirectionalLightInstance;
 typedef struct _SehleGraph SehleGraph;
 typedef struct _SehleIndexBuffer SehleIndexBuffer;
 typedef struct _SehleLightInstance SehleLightInstance;
+typedef struct _SehleLightImplementation SehleLightImplementation;
 typedef struct _SehleStaticMesh SehleStaticMesh;
 typedef struct _SehlePointLightInstance SehlePointLightInstance;
 typedef struct _SehleProgram SehleProgram;

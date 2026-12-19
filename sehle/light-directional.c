@@ -37,6 +37,8 @@ static void directional_light_render (SehleRenderableImplementation *impl, Sehle
 /* Light implementation */
 static void dirl_setup_forward (SehleLightImplementation *impl, SehleLightInstance *inst, SehleRenderContext *ctx);
 static void dirl_render_shadow (SehleLightImplementation *impl, SehleLightInstance *inst, SehleRenderContext *ctx);
+static void dirl_set_shadow_lookup (SehleLightImplementation *impl, SehleLightInstance *inst, SehleRenderContext *ctx,
+	SehleShadowPass *pass, unsigned int pass_index, const EleaAABox3f *caster_bbox);
 
 enum Attributes {
 	VERTEX, NUM_ATTRIBUTES
@@ -69,6 +71,7 @@ directional_light_implementation_init (SehleDirectionalLightImplementation *impl
 {
 	impl->light_impl.setup_forward = dirl_setup_forward;
 	impl->light_impl.render_shadow = dirl_render_shadow;
+	impl->light_impl.set_shadow_lookup = dirl_set_shadow_lookup;
 	/* Material implementation */
 	impl->light_impl.material_impl.bind = directional_light_bind;
 	impl->light_impl.renderable_impl.render = directional_light_render;
@@ -81,6 +84,7 @@ directional_light_instance_init (SehleDirectionalLightImplementation *impl, Sehl
 	for (i = 0; i < 4; i++) {
 		dlight->v2s[i] = EleaMat4x4fIdentity;
 		dlight->splits[i] = -INFINITY;
+		dlight->receiver_bbox[i] = EleaAABox3fEmpty;
 	}
 	dlight->shadow_view = EleaMat3x4fIdentity;
 	dlight->shadow_projection = EleaMat4x4fIdentity;
@@ -174,16 +178,31 @@ dirl_render_shadow (SehleLightImplementation *impl, SehleLightInstance *inst, Se
 		for (unsigned int j = 0; j < 8; j++) {
 			elea_aabox3f_grow_p_mat (&bbox, &bbox, &c[j], &v2l);
 		}
+		/* Keep the receiver-only bbox for the later near-plane refit; the loose
+		 * projection used for scheduling/culling extends the near side by a
+		 * generous margin so close casters are not culled out during collection. */
+		dirl->receiver_bbox[i] = bbox;
 		float lightdistance = 10.0f;
 		elea_mat4x4f_set_ortho (&shadow_proj[i], bbox.c[0], bbox.c[3], bbox.c[1], bbox.c[4], -bbox.c[5] - lightdistance, -bbox.c[2]);
 	}
-	sehle_directional_light_set_shadow_matrices (dirl, &ctx->v2w, &l2w_shadow, shadow_proj, split_z);
+	/* Cascade split depths drive the lookup; they are fit-independent (computed
+	 * from the camera near/far + log split factors) so they are written once at
+	 * schedule time. The v2s lookup matrices are written per-pass by
+	 * set_shadow_lookup once each pass's near plane has been refit. */
+	if (n == 1) {
+		dirl->splits[0] = split_z[0];
+		dirl->splits[1] = dirl->splits[2] = dirl->splits[3] = -INFINITY;
+	} else {
+		for (int i = 0; i < 3; i++) dirl->splits[i] = split_z[i];
+		dirl->splits[3] = -INFINITY;
+	}
 
 	/* Describe + schedule the shadow request: one pass per cascade, split across
 	 * the map quadrants (1x1 grid for a single split, 2x2 for four). */
 	SehleShadowRequest req;
 	memset (&req, 0, sizeof (req));
 	req.light = inst;
+	req.light_impl = impl;
 	req.target = target;
 	req.depth = depth;
 	req.caster_mask = inst->shadow_mask;
@@ -211,6 +230,58 @@ dirl_render_shadow (SehleLightImplementation *impl, SehleLightInstance *inst, Se
 
 	/* The light instance now owns its own reference (via set_shadow_texture). */
 	az_object_unref ((AZObject *) depth);
+}
+
+static void
+dirl_set_shadow_lookup (SehleLightImplementation *impl, SehleLightInstance *inst, SehleRenderContext *ctx,
+	SehleShadowPass *pass, unsigned int pass_index, const EleaAABox3f *caster_bbox)
+{
+	SehleDirectionalLightInstance *dirl = (SehleDirectionalLightInstance *) inst;
+
+	/* Transform the world-space caster bbox into shadow space. */
+	EleaMat3x4f w2l;
+	elea_mat3x4f_invert_normalized (&w2l, &dirl->shadow_view);
+	EleaAABox3f caster_light = EleaAABox3fEmpty;
+	if (caster_bbox && !elea_aabox3f_is_empty ((EleaAABox3f *) caster_bbox)) {
+		for (int j = 0; j < 8; j++) {
+			EleaVec3f corner;
+			corner.x = elea_aabox3f_corner_x (caster_bbox, j);
+			corner.y = elea_aabox3f_corner_y (caster_bbox, j);
+			corner.z = elea_aabox3f_corner_z (caster_bbox, j);
+			elea_aabox3f_grow_p_mat (&caster_light, &caster_light, &corner, &w2l);
+		}
+	}
+
+	/* Refit this pass's near plane to the closest caster: the union of the
+	 * receiver slab bbox and the caster bbox gives the tight light-space extent,
+	 * so the near side hugs the closest caster instead of a fixed margin. */
+	EleaAABox3f fit = dirl->receiver_bbox[pass_index];
+	if (!elea_aabox3f_is_empty (&caster_light)) {
+		elea_aabox3f_union (&fit, &fit, &caster_light);
+	}
+	elea_mat4x4f_set_ortho (&pass->proj, fit.c[0], fit.c[3], fit.c[1], fit.c[4], -fit.c[5], -fit.c[2]);
+
+	/* Compose this pass's lookup matrix (v2s[pass_index]) from the fitted
+	 * projection. Each cascade depends only on its own projection and its own
+	 * quadrant bias offset, so a per-pass write leaves every lookup correct once
+	 * all passes have run (no final compose step needed). */
+	EleaMat3x4f v2l;
+	elea_mat3x4f_multiply (&v2l, &w2l, &ctx->v2w);
+	EleaMat4x4f b;
+	if (dirl->light_inst.num_splits == 1) {
+		static const EleaMat4x4f bias = { 0.5f, 0, 0, 0, 0, 0.5f, 0, 0, 0, 0, 0.5f, 0, 0.5f, 0.5f, 0.5f, 1 };
+		elea_mat4x4f_multiply (&b, &bias, &pass->proj);
+		elea_mat4x4f_multiply_mat3x4 (&dirl->v2s[0], &b, &v2l);
+	} else if (dirl->light_inst.num_splits == 4) {
+		static const EleaMat4x4f bias = { 0.25f, 0, 0, 0, 0, 0.25f, 0, 0, 0, 0, 0.5f, 0, 0.25f, 0.25f, 0.5f, 1 };
+		float ox = (pass_index & 1) ? 0.5f : 0.0f;
+		float oy = (pass_index >> 1) ? 0.5f : 0.0f;
+		elea_mat4x4f_translate_left_xyz (&b, &bias, ox, oy, 0);
+		elea_mat4x4f_multiply_self_right (&b, &pass->proj);
+		elea_mat4x4f_multiply_mat3x4 (&dirl->v2s[pass_index], &b, &v2l);
+	}
+
+	if (pass_index == 0) dirl->shadow_projection = pass->proj;
 }
 
 static void
@@ -304,44 +375,4 @@ sehle_directional_light_setup (SehleDirectionalLightInstance *dlight, SehleEngin
 	dlight->light_inst.num_splits = num_splits;
 
 	dlight->light_inst.va = sehle_engine_get_standard_geometry (engine, SEHLE_GEOMETRY_UNIT_CUBE_INSIDE);
-}
-
-void
-sehle_directional_light_set_shadow_matrices (SehleDirectionalLightInstance *dlight, EleaMat3x4f *v2w, EleaMat3x4f *l2w, EleaMat4x4f shadow_projections[], float splits[])
-{
-	EleaMat3x4f w2l, v2l;
-	EleaMat4x4f b;
-	elea_mat3x4f_invert_normalized (&w2l, l2w);
-	elea_mat3x4f_multiply (&v2l, &w2l, v2w);
-	if (dlight->light_inst.num_splits == 1) {
-		static const EleaMat4x4f bias = { 0.5f, 0, 0, 0, 0, 0.5f, 0, 0, 0, 0, 0.5f, 0, 0.5f, 0.5f, 0.5f, 1 };
-		/* Single cascade: the shader's normal-bias scales by -splits[i]; a -INF
-		 * value would produce INF/NaN shadow coordinates and break the depth
-		 * test. Use the passed-in far split (finite) so both the cascade-select
-		 * (always passes: far split == frustum far extent) and the bias stay
-		 * finite. The remaining splits are unused for a 1-split light. */
-		dlight->splits[0] = splits[0];
-		dlight->splits[1] = dlight->splits[2] = dlight->splits[3] = -INFINITY;
-		elea_mat4x4f_multiply (&b, &bias, &shadow_projections[0]);
-		elea_mat4x4f_multiply_mat3x4 (&dlight->v2s[0], &b, &v2l);
-	} else if (dlight->light_inst.num_splits == 4) {
-		static const EleaMat4x4f bias = { 0.25f, 0, 0, 0, 0, 0.25f, 0, 0, 0, 0, 0.5f, 0, 0.25f, 0.25f, 0.5f, 1 };
-		for (int i = 0; i < 3; i++) dlight->splits[i] = splits[i];
-
-		elea_mat4x4f_translate_left_xyz (&b, &bias, 0, 0, 0);
-		elea_mat4x4f_multiply_self_right (&b, &shadow_projections[0]);
-		elea_mat4x4f_multiply_mat3x4 (&dlight->v2s[0], &b, &v2l);
-
-		elea_mat4x4f_translate_left_xyz (&b, &bias, 0.5f, 0, 0);
-		elea_mat4x4f_multiply_self_right (&b, &shadow_projections[1]);
-		elea_mat4x4f_multiply_mat3x4 (&dlight->v2s[1], &b, &v2l);
-
-		elea_mat4x4f_translate_left_xyz (&b, &bias, 0, 0.5f, 0);
-		elea_mat4x4f_multiply_self_right (&b, &shadow_projections[2]);
-		elea_mat4x4f_multiply_mat3x4 (&dlight->v2s[2], &b, &v2l);
-
-		elea_mat4x4f_translate_left_xyz (&b, &bias, 0.5f, 0.5f, 0);
-		elea_mat4x4f_multiply_self_right (&b, &shadow_projections[3]);
-		elea_mat4x4f_multiply_mat3x4 (&dlight->v2s[3], &b, &v2l);
-	}
 }
