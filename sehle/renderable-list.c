@@ -36,7 +36,7 @@ unsigned int
 sehle_renderable_list_get_type (void)
 {
 	if (!group_type) {
-		az_register_type (&group_type, (const unsigned char *) "SehleRenderableList", AZ_TYPE_STRUCT, sizeof (SehleRenderableListClass), sizeof (SehleRenderableList), AZ_FLAG_ZERO_MEMORY,
+		az_register_type (&group_type, (const unsigned char *) "SehleRenderableList", AZ_TYPE_BLOCK, sizeof (SehleRenderableListClass), sizeof (SehleRenderableList), AZ_FLAG_ZERO_MEMORY,
 				1, 0,
 				(void (*) (AZClass *)) renderable_list_class_init,
 						NULL,

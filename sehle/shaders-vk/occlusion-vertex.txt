@@ -1,11 +1,23 @@
-#ifndef MAX_INSTANCES
-#define MAX_INSTANCES 1
-#endif
+/*
+ * Occlusion proxy vertex (single instance per mesh).
+ *
+ * Declares its own single push-constant block (Vulkan allows only one per
+ * stage) that merges the shared object-transform prefix with the occlusion-only
+ * `radius`. The layout must stay byte-compatible with the writer in
+ * program.c (o2v_projection @ 0 with clip-correction, o2v @ 64 as a
+ * transposed/padded mat4x3) and the occlusion material block below (radius
+ * shared with the fragment stage at @ 208).
+ *
+ * The proxy ellipsoid is a unit sphere scaled by `radius` and centred on the
+ * object origin (the o2v translation = r2w translation in eye space), so author
+ * the proxy geometry unit-radius and lift it to the contact point in model
+ * space.
+ */
 
-layout(set=0, binding=0, std140) uniform SehleParams {
-	mat4x3 o2v[MAX_INSTANCES];
-	mat4 projection;
-	float radius;
+layout(push_constant) uniform OcclusionPush {
+	mat4 o2v_projection;   // @ 0
+	mat4x3 o2v;            // @ 64
+	layout(offset = 208) float radius;
 };
 
 layout(location=0) in vec3 vertex;
@@ -14,7 +26,6 @@ layout(location=0) out vec3 center_eye;
 
 void main ()
 {
-	center_eye = o2v[gl_InstanceIndex][3];
-	vec3 vertex_eye = o2v[gl_InstanceIndex] * vec4(radius * vertex, 1.0);
-	gl_Position = projection * vec4(vertex_eye, 1.0);
+	center_eye = (o2v * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+	gl_Position = o2v_projection * vec4(radius * vertex, 1.0);
 }

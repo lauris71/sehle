@@ -696,6 +696,7 @@ program_family (SehleProgram *prog)
 	if (strstr (id, "Sehle::DepthProgram")) return 3;
 	if (strstr (id, "Sehle::LightVolume")) return 5;
 	if (strstr (id, "Sehle::Light_")) return 4;
+	if (strstr (id, "Sehle::Occlusion")) return 6;
 	return 0;
 }
 
@@ -779,6 +780,40 @@ sehle_vk_uniform_resolve (SehleProgram *prog, const char *name, unsigned int *ti
 		 * directly (see sehle_vk_light_set_sampler); the setUniform1i call is a
 		 * no-op under Vulkan. */
 		return 0;
+	}
+
+	/* Ambien-occlusion program: reads the gbuffer depth (sampled from the
+	 * material descriptor set) and reconstructs eye space; its ellipse params
+	 * live in the occlusion material push block. o2v_projection/o2v are handled
+	 * by the generic per-object mappings below. */
+	if (family == 6) {
+		if (!strcmp (name, "viewportinv")) {
+			*tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_OCCLUSION_OFFSET_VIEWPORTINV;
+			*components = 4; *stride = 4; return 1;
+		}
+		if (!strcmp (name, "map_rprojection")) {
+			/* Same note as the light pass: rproj * map already maps window +
+			 * [0,1] depth to GL NDC, so no clip correction. */
+			*tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_OCCLUSION_OFFSET_MAP_RPROJECTION; return 1;
+		}
+		if (!strcmp (name, "radius")) {
+			*tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_OCCLUSION_OFFSET_RADIUS;
+			*components = 1; *stride = 1; return 1;
+		}
+		if (!strcmp (name, "inner_radius")) {
+			*tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_OCCLUSION_OFFSET_INNER_RADIUS;
+			*components = 1; *stride = 1; return 1;
+		}
+		if (!strcmp (name, "strength")) {
+			*tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_OCCLUSION_OFFSET_STRENGTH;
+			*components = 1; *stride = 1; return 1;
+		}
+		if (!strcmp (name, "depthSampler")) {
+			*tier = SEHLE_VK_UNIFORM_SAMPLER; *offset = SEHLE_VK_BINDING_SAMPLER_BASE; return 1;
+		}
+		/* Fall through for o2v / o2v_projection: the occlusion program shares
+		 * the standard per-object transform prefix, resolved by the generic
+		 * mappings below (PUSH @0 / @64). */
 	}
 
 	/* Samplers. */

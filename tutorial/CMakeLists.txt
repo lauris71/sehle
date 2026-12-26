@@ -63,6 +63,14 @@ target_link_libraries(hello5
     ${LIBS}
 )
 
+ADD_EXECUTABLE(hello6
+    hello6.c
+)
+
+target_link_libraries(hello6
+    ${LIBS}
+)
+
 ADD_EXECUTABLE(fire
     fire.c
 )

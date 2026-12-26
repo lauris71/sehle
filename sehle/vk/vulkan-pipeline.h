@@ -121,6 +121,21 @@ typedef struct _SehleVkObjectParams {
 /* Total size of the light push-constant block (spot_attn end + 4*64 + 4*4*4). */
 #define SEHLE_VK_PUSH_LIGHT_SIZE 528
 
+/* ---------------------------------------------------------------------------
+ * Occlusion material push block (family 6).
+ *
+ * Reuses the shared ObjectPush prefix (o2v_projection mat4 @ 0, o2v mat4x3 @ 64)
+ * from push-object.glsl, so the occlusion-specific members start at the material
+ * base 128 exactly like DNS. The vertex stage reads only `radius` (the same
+ * @ 208 slot); the fragment reads all five. Total extent 220 bytes.
+ * Keep in sync with occlusion-vertex.txt / occlusion-fragment.txt (Vulkan).
+ */
+#define SEHLE_VK_OCCLUSION_OFFSET_VIEWPORTINV      128  /* vec4 */
+#define SEHLE_VK_OCCLUSION_OFFSET_MAP_RPROJECTION  144  /* mat4 (64 bytes) */
+#define SEHLE_VK_OCCLUSION_OFFSET_RADIUS           208  /* float */
+#define SEHLE_VK_OCCLUSION_OFFSET_INNER_RADIUS     212  /* float */
+#define SEHLE_VK_OCCLUSION_OFFSET_STRENGTH         216  /* float */
+
 /* Descriptor bindings for the light program's descriptor set (GBuffer samplers
  * 0..3, plus shadow/density 5/6; binding 4 is a reserved gap). */
 #define SEHLE_VK_LIGHT_BINDING_DEPTH 0

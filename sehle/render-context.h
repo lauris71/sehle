@@ -179,6 +179,9 @@ struct _SehleRenderContext {
 	int normalchannel;
 	int albedochannel;
 	int specularchannel;
+	/* Gbuffer depth texture (set by bind_gbuf_textures; sampled directly by the
+	 * occlusion material for eye-space reconstruction). */
+	SehleTexture2D *gbuf_depth;
 	/* Viewport-relative area of gbuffer */
 	EleaVec4f gbuf_area;
 
@@ -251,6 +254,11 @@ void sehle_render_context_begin_frame (SehleRenderContext* ctx, unsigned int dep
 void sehle_render_context_render_depth (SehleRenderContext *ctx, unsigned int solid, unsigned int transparent);
 /* Stage LIGHT, render types LIGHTMAP and STENCIL, additive blending, depth write disabled */
 void sehle_render_context_render_lights (SehleRenderContext *ctx);
+/* Global ambient: fullscreen ambient-only directional draw applied once in the
+ * deferred light pass (no-op when global_ambient is black). Additive (ONE,
+ * ONE), so it runs after the per-light accumulation to keep the shared Vulkan
+ * light descriptor set fully written before binding it. */
+void sehle_render_context_render_ambient (SehleRenderContext *ctx);
 /* Stages SOLID and TRANSPARENT, render type DEPTH, color write disabled, polygon offset on */
 void sehle_render_context_render_shadow (SehleRenderContext* ctx);
 /* Stage TRANSPARENT, render type DENSITY, depth LE, depth write off */

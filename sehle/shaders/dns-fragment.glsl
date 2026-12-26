@@ -192,7 +192,7 @@ lighting (vec3 normal, vec4 materialDiffuse, float ambientfactor, vec4 specular,
 	vec3 v2e = -interpolatedVertexEye;
 	vec3 v2e_norm = normalize (v2e);
 
-	vec3 diffuse_light = global_ambient;
+	vec3 diffuse_light = global_ambient * ambientfactor;
 	vec3 specular_light = vec3(0, 0, 0);
 	for (int light = 0; light < n_lights; light++) {
 		vec3 v2l = light_pos[light].xyz - light_pos[light].w * interpolatedVertexEye;
@@ -202,7 +202,7 @@ lighting (vec3 normal, vec4 materialDiffuse, float ambientfactor, vec4 specular,
 		intensity *= spot_intensity (light, v2l_norm);
 
 		diffuse_light += intensity * diffuse_intensity(normal, v2l_norm) * light_diffuse[light];
-		diffuse_light += intensity * light_ambient[light];
+		diffuse_light += intensity * light_ambient[light] * ambientfactor;
 
 		vec3 halfv = normalize(v2e_norm + v2l_norm);
 		float spec_intensity = dot(halfv, normal);

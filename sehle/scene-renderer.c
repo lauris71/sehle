@@ -81,6 +81,7 @@ sehle_scene_renderer_new (SehleEngine *engine, unsigned int width, unsigned int 
 	rend->engine = engine;
 	rend->viewport_width = width;
 	rend->viewport_height = height;
+	rend->global_ambient = EleaColor4fBlack;
 
 	sehle_render_context_setup (&rend->ctx_fb, engine);
 	/* GBuffer */
@@ -180,6 +181,8 @@ sehle_scene_renderer_render_colors (SehleSceneRenderer *rend, const float area[]
 
 	start_time = arikkei_get_time ();
 	sehle_render_context_reset (&rend->ctx_fb);
+	/* Apply the renderer's own global ambient (reset defaults it to black). */
+	rend->ctx_fb.global_ambient = rend->global_ambient;
 	sehle_render_context_set_view (&rend->ctx_fb, v2w, proj);
 	if (clip_plane) rend->ctx_fb.clip_plane = *clip_plane;
 	sehle_render_context_set_target (&rend->ctx_fb, rend->targets[SEHLE_SCENE_RENDERER_TARGET_GBUFFER]);
@@ -208,9 +211,18 @@ sehle_scene_renderer_render_colors (SehleSceneRenderer *rend, const float area[]
 	start_time = arikkei_get_time ();
 	sehle_render_context_bind_gbuf_textures (&rend->ctx_fb, rend->textures[SEHLE_SCENE_RENDERER_GBUF_DEPTH],
 		NULL, NULL, NULL, gf[0], gf[1], gf[2], gf[3]);
+	/* Re-enter the GBuffer render pass to (multiply-blend) darkness into the
+	 * albedo ambient factor. LOAD the color attachments (keep the geometry
+	 * GBuffer) and test the shared depth read-only (Vulkan: read-only-depth
+	 * layout; GL: depth write stays disabled so sampling the depth texture is
+	 * not a write/read feedback loop). */
+	sehle_render_target_deferred_set_load ((SehleRenderTargetDeferred *) rend->targets[SEHLE_SCENE_RENDERER_TARGET_GBUFFER], 1, 1);
+	sehle_render_context_begin_frame (&rend->ctx_fb, 0, 0, &EleaColor4fBlack);
 	sehle_render_context_display_frame (&rend->ctx_fb, impl, inst, SEHLE_SCENE_RENDERER_OCCLUSION, SEHLE_STAGE_AMBIENT);
 	sehle_render_context_render_occlusion (&rend->ctx_fb);
 	sehle_render_context_finish_frame (&rend->ctx_fb);
+	/* Restore clear-on-load for the next frame's geometry pass. */
+	sehle_render_target_deferred_set_load ((SehleRenderTargetDeferred *) rend->targets[SEHLE_SCENE_RENDERER_TARGET_GBUFFER], 0, 0);
 	if (rend->sync) glFinish ();
 	rend->time_occlusion = (float) (arikkei_get_time () - start_time);
 

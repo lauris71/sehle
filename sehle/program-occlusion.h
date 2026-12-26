@@ -9,20 +9,21 @@
 
 #include <elea/matrix3x4.h>
 
+#include <sehle/material.h>
 #include <sehle/program.h>
 
-/* Occlusion program uniforms */
-
+/* Occlusion program uniforms
+ *
+ * The standard material prefix (o2v, projection, o2v_projection, clip_plane,
+ * as2s) occupies indices 0..SEHLE_NUM_UNIFORMS-1 and is registered from
+ * sehle_uniforms by sehle_program_occlusion_get_reference; the occlusion-only
+ * uniforms follow. */
 enum SehleOcclusionUniforms {
-	SEHLE_OCCLUSION_O2V,
-	SEHLE_OCCLUSION_PROJECTION,
 	// From GBuffer to (denormalized) view
-	SEHLE_OCCLUSION_G2D_RPROJECTION,
+	SEHLE_OCCLUSION_G2D_RPROJECTION = SEHLE_NUM_UNIFORMS,
 	// From window to gbuffer packed
 	SEHLE_OCCLUSION_W2G,
 	SEHLE_OCCLUSION_DEPTH_SAMPLER,
-	//
-	SEHLE_OCCLUSION_V2O,
 	SEHLE_OCCLUSION_RADIUS, SEHLE_OCCLUSION_INNER_RADIUS, SEHLE_OCCLUSION_STRENGTH,
 	SEHLE_OCCLUSION_NUM_UNIFORMS
 };
@@ -39,11 +40,9 @@ extern "C" {
 SehleProgram *sehle_program_occlusion_get_reference (SehleEngine *engine, unsigned int flags, unsigned int max_instances);
 
 void sehle_program_occlusion_bind_instance (SehleProgram *prog, SehleRenderContext *ctx, float radius, float inner_radius, float strength);
-void sehle_program_occlusion_render (SehleProgram *prog, SehleRenderContext *ctx, unsigned int n_instances, const EleaMat3x4f *i2w, SehleVertexArray *va);
 
 #ifdef __cplusplus
 };
 #endif
 
 #endif
-

@@ -24,6 +24,7 @@ struct _SehleVkRenderTarget {
 	unsigned int n_colors;
 	VkFormat color_formats[SEHLE_VK_MAX_COLOR_ATTACHMENTS];
 	VkImageView color_views[SEHLE_VK_MAX_COLOR_ATTACHMENTS];
+	VkAttachmentLoadOp color_load_op;
 	VkFormat depth_format;
 	VkImageView depth_view;
 	VkAttachmentLoadOp depth_load_op;
@@ -42,6 +43,7 @@ sehle_vk_render_target_new (SehleVkEngine *vk)
 	rt->framebuffer = VK_NULL_HANDLE;
 	rt->depth_format = VK_FORMAT_UNDEFINED;
 	rt->depth_view = VK_NULL_HANDLE;
+	rt->color_load_op = VK_ATTACHMENT_LOAD_OP_CLEAR;
 	rt->depth_load_op = VK_ATTACHMENT_LOAD_OP_CLEAR;
 	rt->depth_store_op = VK_ATTACHMENT_STORE_OP_STORE;
 	return rt;
@@ -93,11 +95,17 @@ create_render_pass (SehleVkRenderTarget *rt)
 		VkAttachmentDescription *a = &attachments[n_attachments++];
 		a->format = rt->color_formats[i];
 		a->samples = VK_SAMPLE_COUNT_1_BIT;
-		a->loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+		a->loadOp = rt->color_load_op;
 		a->storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 		a->stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 		a->stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-		a->initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+		/* LOAD preserves the previous pass's contents, so the attachment enters
+		 * in the layout that pass left it in (SHADER_READ_ONLY_OPTIMAL is also
+		 * this render pass's final layout); CLEAR discards and may enter
+		 * undefined. */
+		a->initialLayout = (rt->color_load_op == VK_ATTACHMENT_LOAD_OP_LOAD)
+			? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+			: VK_IMAGE_LAYOUT_UNDEFINED;
 		/* Sampled by a later pass (deferred GBuffer) or by the post-process. */
 		a->finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 	}
@@ -113,10 +121,12 @@ create_render_pass (SehleVkRenderTarget *rt)
 		a->stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 		a->stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
 		/* Read-only depth: the image is simultaneously a (write-disabled)
-		 * depth-test attachment and a sampled shader resource. It enters the
-		 * pass in the layout the GBuffer pass left it in. */
+		 * depth-test attachment and a sampled shader resource. Its producer
+		 * (a depth-write pass with depth_sample, or a prior read-only pass)
+		 * always leaves it in the read-only layout, so a LOAD enters it in
+		 * that same layout (no transition needed). */
 		a->initialLayout = (rt->depth_load_op == VK_ATTACHMENT_LOAD_OP_LOAD)
-			? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+			? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
 			: VK_IMAGE_LAYOUT_UNDEFINED;
 		/* Final layout is read-only whenever the depth is later sampled either
 		 * as a write-disabled attachment (read_only_depth) or purely as a
@@ -216,6 +226,7 @@ sehle_vk_render_target_configure (SehleVkRenderTarget *rt,
 	unsigned int width, unsigned int height,
 	unsigned int n_colors,
 	const VkFormat *color_formats, const VkImageView *color_views,
+	VkAttachmentLoadOp color_load_op,
 	VkFormat depth_format, VkImageView depth_view,
 	VkAttachmentLoadOp depth_load_op, VkAttachmentStoreOp depth_store_op,
 	unsigned int read_only_depth, unsigned int depth_sample)
@@ -223,7 +234,8 @@ sehle_vk_render_target_configure (SehleVkRenderTarget *rt,
 	if (!rt) return;
 
 	/* A render pass rebuild also invalidates the framebuffer. */
-	int format_changed = (rt->n_colors != n_colors) || (rt->depth_format != depth_format)
+	int format_changed = (rt->n_colors != n_colors) || (rt->color_load_op != color_load_op)
+		|| (rt->depth_format != depth_format)
 		|| (rt->depth_load_op != depth_load_op) || (rt->depth_store_op != depth_store_op)
 		|| (rt->read_only_depth != read_only_depth) || (rt->depth_sample != depth_sample);
 	if (!format_changed) {
@@ -247,6 +259,7 @@ sehle_vk_render_target_configure (SehleVkRenderTarget *rt,
 			rt->color_formats[i] = color_formats[i];
 			rt->color_views[i] = color_views[i];
 		}
+		rt->color_load_op = color_load_op;
 		rt->depth_format = depth_format;
 		rt->depth_view = depth_view;
 		rt->depth_load_op = depth_load_op;

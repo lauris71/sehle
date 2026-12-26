@@ -151,8 +151,16 @@ render_target_deferred_build_vk (SehleRenderTargetDeferred *deftgt)
 	sehle_vk_render_target_configure (deftgt->render_target.vk,
 		deftgt->render_target.width, deftgt->render_target.height,
 		3, color_formats, color_views,
+		deftgt->load_colors ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR,
 		depth_format, depth_view,
-		VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE, 0, 0);
+		deftgt->read_only_depth ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR,
+		VK_ATTACHMENT_STORE_OP_STORE,
+		deftgt->read_only_depth,
+		/* The geometry pass writes the shared depth, but it is subsequently
+		 * sampled/tested by the AO and light passes, so it must be left in the
+		 * read-only depth layout (depth_sample). A read-only pass leaves it
+		 * read-only anyway (depth_sample is then ignored). */
+		deftgt->read_only_depth ? 0 : 1);
 
 	sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_READY);
 }
@@ -183,5 +191,16 @@ sehle_render_target_deferred_new (SehleEngine *engine, unsigned int width, unsig
 	}
 	sehle_resource_set_sate (&tgt->render_target.resource, SEHLE_RESOURCE_STATE_MODIFIED);
 	return tgt;
+}
+
+void
+sehle_render_target_deferred_set_load (SehleRenderTargetDeferred *tgt, unsigned int load_colors, unsigned int read_only_depth)
+{
+	arikkei_return_if_fail (tgt != NULL);
+	if ((tgt->load_colors == (load_colors != 0)) && (tgt->read_only_depth == (read_only_depth != 0))) return;
+	tgt->load_colors = (load_colors != 0);
+	tgt->read_only_depth = (read_only_depth != 0);
+	/* Rebuild the render pass with the new load mode. */
+	sehle_resource_set_sate (&tgt->render_target.resource, SEHLE_RESOURCE_STATE_MODIFIED);
 }
 

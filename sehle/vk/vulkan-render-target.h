@@ -46,6 +46,11 @@ void sehle_vk_render_target_delete (SehleVkRenderTarget *rt);
  * attachment; color_formats/color_views are only consulted for the first
  * n_colors entries.
  *
+ * color_load_op: how each color attachment is loaded. CLEAR (the default)
+ * discards prior contents; LOAD preserves them so a later pass (e.g. the
+ * ambient-occlusion pass) can re-enter the same render pass and modify the
+ * already-written GBuffer without clearing it.
+ *
  * read_only_depth: the depth attachment reference is placed in
  * VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL for the whole subpass so the
  * same image is simultaneously a (write-disabled) depth-test attachment and a
@@ -65,6 +70,7 @@ void sehle_vk_render_target_configure (SehleVkRenderTarget *rt,
 	unsigned int width, unsigned int height,
 	unsigned int n_colors,
 	const VkFormat *color_formats, const VkImageView *color_views,
+	VkAttachmentLoadOp color_load_op,
 	VkFormat depth_format, VkImageView depth_view,
 	VkAttachmentLoadOp depth_load_op, VkAttachmentStoreOp depth_store_op,
 	unsigned int read_only_depth, unsigned int depth_sample);

@@ -71,6 +71,11 @@ struct _SehleSceneRenderer {
 
 	EleaColor4f fb_bg;
 
+	/* Global ambient color, applied once by the deferred lighting pass
+	 * (passed to the render context at the start of render_colors). Black
+	 * disables the ambient pass entirely. */
+	EleaColor4f global_ambient;
+
 	/* Main framebuffer context */
 	SehleRenderContext ctx_fb;
 

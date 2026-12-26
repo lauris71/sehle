@@ -75,6 +75,7 @@ static void
 buffer_shutdown (AZObject *obj)
 {
 	SehleBuffer *buf = (SehleBuffer *) obj;
+	fprintf(stderr, "buffer_shutdown: %p\n", buf);
 	if (debug && SEHLE_BUFFER_IS_MAPPED (buf)) {
 		fprintf (stderr, "buffer_finalize: deleting mapped buffer: %s (state %x)\n", buf->resource.id, buf->resource.state);
 	}
@@ -241,6 +242,7 @@ sehle_buffer_bind (SehleBuffer *buf)
 void
 sehle_buffer_setup (SehleBuffer *buf, SehleEngine *engine, const char *id, unsigned int gl_type, unsigned int element_size, unsigned int usage)
 {
+	fprintf(stderr, "sehle_buffer_setup: %p\n", buf);
 	sehle_resource_setup (&buf->resource, engine, (const unsigned char *) id);
 	buf->gl_type = gl_type;
 	buf->element_size = element_size;

@@ -35,6 +35,14 @@
             "program": "${workspaceFolder}/build/tutorial/hello5",
             "args": [],
             "cwd": "${workspaceFolder}/tutorial/"
+        },
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Hello6",
+            "program": "${workspaceFolder}/build/tutorial/hello6",
+            "args": [],
+            "cwd": "${workspaceFolder}/tutorial/"
         }
     ]
 }

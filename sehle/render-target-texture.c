@@ -194,6 +194,7 @@ render_target_texture_build_vk (SehleRenderTargetTexture *ttex)
 	sehle_vk_render_target_configure (ttex->render_target.vk,
 		ttex->render_target.width, ttex->render_target.height,
 		color_view != VK_NULL_HANDLE ? 1 : 0, color_formats, color_views,
+		VK_ATTACHMENT_LOAD_OP_CLEAR,
 		depth_format, depth_view,
 		ttex->depth_read_only ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR,
 		ttex->depth_read_only ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE,

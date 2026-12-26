@@ -418,11 +418,74 @@ sehle_render_context_render_occlusion (SehleRenderContext *ctx)
 	sehle_engine_set_render_state (ctx->engine, &ctx->render_state);
 	// fixme: This should be integrated into render state somehow
 	// fixme: Only apply to albedo/occlusion buffer?
+#ifndef SEHLE_VULKAN
+	/* GL-only color-mask trick (no AO materials are implemented yet, so the
+	 * ambient stage is empty and this never gates anything under Vulkan). */
 	glColorMask (0, 0, 0, 1);
 	SEHLE_CHECK_ERRORS (0);
 	render_context_render_list (ctx, SEHLE_STAGE_AMBIENT, SEHLE_RENDER_AMBIENT, 0, 0);
 	glColorMask (1, 1, 1, 1);
 	SEHLE_CHECK_ERRORS (0);
+#else
+	render_context_render_list (ctx, SEHLE_STAGE_AMBIENT, SEHLE_RENDER_AMBIENT, 0, 0);
+#endif
+}
+
+void
+sehle_render_context_render_ambient (SehleRenderContext *ctx)
+{
+	/* The per-light ambient is accumulated additively once per light; the global
+	 * ambient would be added N times there, so it is applied separately as a
+	 * single fullscreen ambient-only directional draw (ambient = global_ambient,
+	 * diffuse/direct = 0). The fragment emits ambient * albedo * ambient_factor,
+	 * matching the forward path. Skipped when global ambient is black. */
+	if (ctx->global_ambient.r <= 0.0f && ctx->global_ambient.g <= 0.0f && ctx->global_ambient.b <= 0.0f) return;
+
+	/* Self-contained light-pass state: depth-write off, additive blend, depth
+	 * test against the gbuffer depth. Matches the per-light accumulate state
+	 * (lights render the far-clamped fullscreen volume under DEPTH_GREATER), so
+	 * the ambient contribution blends identically regardless of call order. */
+	ctx->render_state.flags = SEHLE_RENDER_STATE_DEFAULT;
+	sehle_render_flags_clear (&ctx->render_state.flags, SEHLE_DEPTH_WRITE);
+	sehle_render_flags_set_depth_test (&ctx->render_state.flags, 1, SEHLE_DEPTH_GREATER);
+	sehle_render_flags_set_blend (&ctx->render_state.flags, 1, SEHLE_BLEND_ADD, SEHLE_BLEND_ONE, SEHLE_BLEND_ONE);
+	ctx->locked_state = SEHLE_DEPTH_WRITE | SEHLE_BLEND | SEHLE_BLEND_MASK;
+	sehle_engine_set_render_state (ctx->engine, &ctx->render_state);
+
+	SehleProgram *prog = sehle_program_light_get_reference (ctx->engine, SEHLE_PROGRAM_LIGHT_DIRECTIONAL, 0);
+	if (!prog) return;
+
+	sehle_render_context_set_program (ctx, prog);
+	sehle_render_context_set_gbuffer_uniforms (ctx, prog, SEHLE_LIGHT_W2G, SEHLE_LIGHT_G2D_RPROJECTION);
+
+	if (ctx->depthchannel >= 0) sehle_program_setUniform1i (prog, SEHLE_LIGHT_DEPTH_SAMPLER, ctx->depthchannel);
+	if (ctx->normalchannel >= 0) sehle_program_setUniform1i (prog, SEHLE_LIGHT_NORMAL_SAMPLER, ctx->normalchannel);
+	if (ctx->albedochannel >= 0) sehle_program_setUniform1i (prog, SEHLE_LIGHT_ALBEDO_SAMPLER, ctx->albedochannel);
+	if (ctx->specularchannel >= 0) sehle_program_setUniform1i (prog, SEHLE_LIGHT_SPECULAR_SAMPLER, ctx->specularchannel);
+
+	/* Ambient-only directional light: source = 1 (no point/spot attenuation),
+	 * diffuse and direct are zero. light_pos/lightdir are kept non-degenerate
+	 * (a valid directional w=0 z vector) so normalize() in the shader yields a
+	 * finite direction instead of NaN. */
+	sehle_program_setUniform3fv (prog, SEHLE_LIGHT_AMBIENT, 1, ctx->global_ambient.c);
+	static const float zero3[3] = { 0, 0, 0 };
+	sehle_program_setUniform3fv (prog, SEHLE_LIGHT_DIFFUSE, 1, zero3);
+	sehle_program_setUniform3fv (prog, SEHLE_LIGHT_DIRECT, 1, zero3);
+	static const float lightpos[4] = { 0, 0, -1, 0 };
+	sehle_program_setUniform4fv (prog, SEHLE_LIGHT_LIGHTPOS, 1, lightpos);
+	static const float lightdir[3] = { 0, 0, -1 };
+	sehle_program_setUniform3fv (prog, SEHLE_LIGHT_LIGHTDIR, 1, lightdir);
+
+	/* Fullscreen projection (same ortho the lights use). */
+	EleaMat4x4f l_proj;
+	elea_mat4x4f_set_ortho_wh (&l_proj, 2, 2, -1, 1);
+	sehle_program_setUniformMatrix4fv (prog, SEHLE_LIGHT_L2W_W2V_PROJECTION, 1, l_proj.c);
+
+	SehleVertexArray *va = sehle_engine_get_standard_geometry (ctx->engine, SEHLE_GEOMETRY_UNIT_CUBE_INSIDE);
+	sehle_vertex_array_render_triangles (va, 1, 0, va->ibuf->buffer.n_elements);
+
+	az_object_unref ((AZObject *) va);
+	az_object_unref ((AZObject *) prog);
 }
 
 void
@@ -434,6 +497,7 @@ sehle_render_context_render_lights (SehleRenderContext* ctx)
 	sehle_render_flags_set_blend (&ctx->render_state.flags, 1, SEHLE_BLEND_ADD, SEHLE_BLEND_ONE, SEHLE_BLEND_ONE);
 	ctx->locked_state = SEHLE_DEPTH_WRITE | SEHLE_BLEND | SEHLE_BLEND_MASK;
 	sehle_engine_set_render_state (ctx->engine, &ctx->render_state);
+
 	/* Skip those lights that have stencil flag set at moment */
 	render_context_render_list (ctx, SEHLE_STAGE_LIGHTS, SEHLE_RENDER_LIGHTMAP, SEHLE_MATERIAL_STENCIL, 0);
 
@@ -484,6 +548,13 @@ sehle_render_context_render_lights (SehleRenderContext* ctx)
 	glDisable (GL_STENCIL_TEST);
 #endif /* !SEHLE_VULKAN */
 
+	/* Global ambient, applied once after the per-light accumulation. Additive
+	 * blending (ONE, ONE) is commutative, so this ordering is equivalent to the
+	 * ambient-first baseline; it runs after the lights so the shared Vulkan
+	 * light descriptor set is fully written (incl. the shadow sampler) before
+	 * the ambient fullscreen draw binds it. */
+	sehle_render_context_render_ambient (ctx);
+
 	sehle_render_flags_set_blend (&ctx->render_state.flags, 1, SEHLE_BLEND_ADD, SEHLE_BLEND_SRC_ALPHA, SEHLE_BLEND_ONE_MINUS_SRC_ALPHA);
 }
 
@@ -491,6 +562,9 @@ void
 sehle_render_context_bind_gbuf_textures (SehleRenderContext* ctx, SehleTexture2D* depth, SehleTexture2D* normal, SehleTexture2D* albedo, SehleTexture2D* specular, float x0, float y0, float x1, float y1)
 {
 	elea_vec4fp_set_xyzw (&ctx->gbuf_area, x0, y0, x1, y1);
+	/* Keep the depth texture pointer for the occlusion material (which samples
+	 * it directly rather than through the light descriptor set). */
+	ctx->gbuf_depth = depth;
 	if (depth) {
 		if (ctx->depthchannel < 0) ctx->depthchannel = sehle_render_context_set_texture (ctx, &depth->texture);
 		ctx->locked_textures |= (1 << ctx->depthchannel);

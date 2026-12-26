@@ -208,29 +208,41 @@ main(int argc, const char **argv)
     SehleRenderTarget *tgt_viewport = sehle_render_target_new_viewport(engine, width, height);
 #endif
 
+    /*
+     * Create deferred and framebuffer targets.
+     */
     SehleRenderTargetDeferred *tgt_gbuf = sehle_render_target_deferred_new(engine, width, height);
     SehleRenderTargetTexture *tgt_fbuf = sehle_render_target_texture_new(engine, width, height, SEHLE_TEXTURE_RGBA, SEHLE_TEXTURE_U8, 1, 1);
     sehle_render_target_texture_set_depth(tgt_fbuf, 1, tgt_gbuf->tex[SEHLE_RENDER_TARGET_TEXTURE_DEPTH]);
 
+    /*
+     * Set up the rendering context.
+     */
     SehleRenderContext ctx;
     sehle_render_context_setup(&ctx, engine);
-    ctx.global_ambient = elea_color4f_from_rgba(0.08f, 0.08f, 0.08f, 1.0f);
+    ctx.global_ambient = elea_color4f_from_rgba(0.3f, 0.1f, 0.1f, 1.0f);
 
+    /*
+     * Create render list for the scene. The render list is a collection of renderable objects.
+     */
     SehleRenderableList list;
     sehle_renderable_list_setup(&list, engine, LAYER_SCENE);
 
-    /* Shared DNS material for the shadow-casting shapes. */
+    /*
+     * Shared DNS material for the shadow-casting shapes.
+     */
     SehlematerialDNS shape_mat;
     az_instance_init_by_type(&shape_mat, SEHLE_TYPE_MATERIAL_DNS);
     sehle_material_dns_set_has_colors(&shape_mat, 0);
     sehle_material_dns_set_transparent(&shape_mat, 0, 0);
 
-    /* Platform. */
+    /*
+     * Create objects - a platform, 2 cubes and 2 spheres floating above it.
+     */
     SehleStaticMesh platform;
     SehlematerialDNS *platform_mat = NULL;
     create_platform(&platform, engine, &platform_mat);
     sehle_renderable_list_add_child(&list, SEHLE_STATIC_MESH_RENDERABLE_IMPLEMENTATION, &platform.renderable_inst);
-
     /* 2 cubes + 2 spheres floating 1-4m above the platform. */
     SehleStaticMesh shapes[4];
     float shape_pos[4][3] = { { -3, -3, 1.5f }, { 3, -2, 2.5f }, { -3, 3, 3.0f }, { 2, 3, 4.0f } };
@@ -253,8 +265,8 @@ main(int argc, const char **argv)
     az_implementation_init_by_type((AZImplementation *) &dirl_impl, SEHLE_TYPE_DIRECTIONAL_LIGHT);
     az_instance_init((AZImplementation *) &dirl_impl, &dirl_inst);
     sehle_directional_light_setup(&dirl_inst, engine, 0, 1);
-    dirl_inst.light_inst.diffuse = (EleaColor4f) { 0.3f, 0.3f, 0.3f, 1.0f };
-    dirl_inst.light_inst.direct = (EleaColor4f) { 0.3f, 0.3f, 0.9f, 1.0f };
+    dirl_inst.light_inst.diffuse = (EleaColor4f) { 0.1f, 0.1f, 0.2f, 1.0f };
+    dirl_inst.light_inst.direct = (EleaColor4f) { 0.1f, 0.1f, 0.2f, 1.0f };
     dirl_inst.light_inst.shadow_mask = LAYER_SCENE; /* cast shadows from the scene layer */
     sehle_renderable_list_add_child(&list, &dirl_impl.light_impl.renderable_impl, &dirl_inst.light_inst.renderable_inst);
 
@@ -328,6 +340,7 @@ main(int argc, const char **argv)
         elea_mat3x4f_set_look_at(&dirl_inst.light_inst.l2w, &lpos, &EleaVec3f0, &EleaVec3fZ);
 
         sehle_render_context_reset(&ctx);
+        ctx.global_ambient = elea_color4f_from_rgba(0.3f, 0.1f, 0.1f, 1.0f);
         sehle_render_context_set_view(&ctx, &v2w, &proj);
 
         /* Shadow prepass: uses the real main camera to fit the light frustum. */

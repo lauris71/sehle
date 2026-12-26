@@ -153,8 +153,6 @@ shadow_density (vec3 vertexEye, vec3 normalEye)
 			 * raw depth in .r). MoltenVK has no mutable comparison samplers, so a
 			 * sampler2DShadow + compare sampler is not available. */
 			float shadowMapDepth = texture (shadowSampler, shadowCoords.xy).r;
-			//return (shadowCoords.z <= shadowMapDepth) ? vec3(1.0, 1.0, 1.0) : vec3(0.0, 0.0, 0.0);
-			//return vec3(shadowMapDepth, shadowMapDepth, shadowMapDepth);
 			lightIntensity = lightIntensity * ((shadowCoords.z <= shadowMapDepth + 0.002) ? 1.0 : 0.0);
 #endif
 #if HAS_DENSITY
@@ -199,7 +197,6 @@ lighting (vec3 vertexEye, vec3 normalEye, vec3 materialDiffuse, vec3 materialSpe
 	// Direct
 	vec3 lightIntensity = vec3(source, source, source);
 #if HAS_SHADOW || HAS_DENSITY
-	//return shadow_density (vertexEye, normalEye);
 	lightIntensity *= shadow_density (vertexEye, normalEye);
 #endif
 	// Lighted
