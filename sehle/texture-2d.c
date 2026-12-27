@@ -6,6 +6,7 @@
 // Copyright (C) Lauris Kaplinski 2007-2012
 //
 
+#define VERBOSE 1
 static const unsigned int debug = 0;
 
 #include <stdlib.h>
@@ -202,10 +203,17 @@ texture_2d_build_vk (SehleTexture2D *tex2d)
 	}
 
 	if (!tex2d->texture.vk) {
-		tex2d->texture.vk = sehle_vk_texture_new_2d (vk, tex2d->width, tex2d->height, tex2d->n_mipmaps, format, usage, depth);
+		tex2d->texture.vk = sehle_vk_texture_new_2d (vk, tex2d->texture.resource.id, tex2d->width, tex2d->height, tex2d->n_mipmaps, format, usage, depth);
 		if (!tex2d->texture.vk) {
 			sehle_resource_set_sate (res, SEHLE_RESOURCE_STATE_INVALID);
 			return;
+		}
+		if (render_target && !depth) {
+			/* Color render target with no pixel upload: establish its resting
+			 * layout as SHADER_READ_ONLY_OPTIMAL so the render pass (which now
+			 * declares that initial layout for CLEAR/LOAD) matches on every
+			 * frame, not just the first. */
+			sehle_vk_texture_init_as_shader_read (tex2d->texture.vk);
 		}
 	}
 

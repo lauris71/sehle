@@ -31,6 +31,8 @@ static struct StringData strings[] = {
     { light_params_glsl_0_data, sizeof (light_params_glsl_0_data) - 1 },
     { light_vertex_glsl_0_data, sizeof (light_vertex_glsl_0_data) - 1 },
     { lightvolume_fragment_txt_0_data, sizeof (lightvolume_fragment_txt_0_data) - 1 },
+    { mirror_fragment_txt_0_data, sizeof (mirror_fragment_txt_0_data) - 1 },
+    { mirror_vertex_txt_0_data, sizeof (mirror_vertex_txt_0_data) - 1 },
     { object_params_glsl_0_data, sizeof (object_params_glsl_0_data) - 1 },
     { occlusion_fragment_txt_0_data, sizeof (occlusion_fragment_txt_0_data) - 1 },
     { occlusion_vertex_txt_0_data, sizeof (occlusion_vertex_txt_0_data) - 1 },
@@ -79,31 +81,33 @@ static struct MapData maps[] = {
     { "light-params.glsl", 15, 1, 409, 976, 0 },
     { "light-vertex.glsl", 16, 1, 499, 1011, 0 },
     { "lightvolume-fragment.txt", 17, 1, 495, 1043, 0 },
-    { "object-params.glsl", 18, 1, 404, 726, 0 },
-    { "occlusion-fragment.txt", 19, 1, 719, 1472, 0 },
-    { "occlusion-vertex.txt", 20, 1, 578, 1082, 0 },
-    { "overlay-fragment.glsl", 21, 1, 506, 1313, 0 },
-    { "overlay-vertex.glsl", 22, 1, 356, 951, 0 },
-    { "particles-fragment.txt", 23, 1, 587, 1497, 0 },
-    { "particles-vertex.txt", 24, 1, 294, 633, 0 },
-    { "postprocess-color-fragment.txt", 25, 1, 152, 230, 0 },
-    { "postprocess-depth-fragment.txt", 26, 1, 255, 406, 0 },
-    { "push-object.glsl", 27, 1, 257, 368, 0 },
-    { "sky-fragment.txt", 28, 1, 865, 2064, 0 },
-    { "sky-vertex.txt", 29, 1, 873, 1983, 0 },
-    { "stars-fragment.txt", 30, 1, 146, 204, 0 },
-    { "stars-vertex.txt", 31, 1, 426, 865, 0 },
-    { "terrain-gbuf-fragment.txt", 32, 1, 766, 2102, 0 },
-    { "terrain-gbuf-vertex.txt", 33, 1, 274, 676, 0 },
-    { "water-fragment.txt", 34, 1, 1382, 3873, 0 },
-    { "water-vertex.txt", 35, 1, 302, 653, 0 },
+    { "mirror-fragment.txt", 18, 1, 724, 1596, 0 },
+    { "mirror-vertex.txt", 19, 1, 274, 451, 0 },
+    { "object-params.glsl", 20, 1, 404, 726, 0 },
+    { "occlusion-fragment.txt", 21, 1, 719, 1472, 0 },
+    { "occlusion-vertex.txt", 22, 1, 578, 1082, 0 },
+    { "overlay-fragment.glsl", 23, 1, 506, 1313, 0 },
+    { "overlay-vertex.glsl", 24, 1, 356, 951, 0 },
+    { "particles-fragment.txt", 25, 1, 587, 1497, 0 },
+    { "particles-vertex.txt", 26, 1, 294, 633, 0 },
+    { "postprocess-color-fragment.txt", 27, 1, 152, 230, 0 },
+    { "postprocess-depth-fragment.txt", 28, 1, 255, 406, 0 },
+    { "push-object.glsl", 29, 1, 257, 368, 0 },
+    { "sky-fragment.txt", 30, 1, 865, 2064, 0 },
+    { "sky-vertex.txt", 31, 1, 873, 1983, 0 },
+    { "stars-fragment.txt", 32, 1, 146, 204, 0 },
+    { "stars-vertex.txt", 33, 1, 426, 865, 0 },
+    { "terrain-gbuf-fragment.txt", 34, 1, 766, 2102, 0 },
+    { "terrain-gbuf-vertex.txt", 35, 1, 274, 676, 0 },
+    { "water-fragment.txt", 36, 1, 1382, 3873, 0 },
+    { "water-vertex.txt", 37, 1, 302, 653, 0 },
 };
 
 const unsigned char *
 sehle_get_vk_map (const unsigned char *name, unsigned int *csize)
 {
     unsigned int i;
-    for (i = 0; i < 36; i++) {
+    for (i = 0; i < 38; i++) {
         if (!strcmp (maps[i].mapname, (const char *) name)) {
             if (!maps[i].data) {;
                 maps[i].data = (char *) malloc (maps[i].size + 1);
@@ -141,7 +145,7 @@ void
 sehle_free_vk_map (const unsigned char *data)
 {
     unsigned int i;
-    for (i = 0; i < 36; i++) {
+    for (i = 0; i < 38; i++) {
         if (maps[i].data == (char *) data) {
             free ((void *) maps[i].data);
             maps[i].data = NULL;

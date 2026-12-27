@@ -55,7 +55,7 @@ struct _SehleRenderTargetDeferredClass {
 
 unsigned int sehle_render_target_deferred_get_type (void);
 
-SehleRenderTargetDeferred *sehle_render_target_deferred_new (SehleEngine *engine, unsigned int width, unsigned int height);
+SehleRenderTargetDeferred *sehle_render_target_deferred_new (SehleEngine *engine, const uint8_t *id, unsigned int width, unsigned int height);
 
 /* Set the GBuffer render-pass load mode for the next (re)configure. load_colors
  * preserves the color attachments instead of clearing them (the occlusion pass

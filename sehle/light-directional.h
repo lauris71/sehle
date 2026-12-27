@@ -24,20 +24,34 @@ typedef struct _SehleDirectionalLightClass SehleDirectionalLightClass;
 extern "C" {
 #endif
 
+/* Fitted shadow-camera settings, filled once per frame by the shadow prepass
+ * (schedule + refit). Everything here is camera-independent: the lookup matrix
+ * v2s = bias(viewport) * proj * (w2l * v2w) is composed at light time from the
+ * current (main or mirrored) view's v2w, so reflections sample the shared shadow
+ * map correctly and nothing view-dependent is baked in here. */
+typedef struct _SehleDirectionalLightShadow {
+	/* Shadow-camera view (light-space), identical across cascades. */
+	EleaMat3x4f l2w;
+	/* Per-cascade fitted ortho projection (near plane refit to the closest caster). */
+	EleaMat4x4f proj[4];
+	/* Per-cascade viewport rectangle within the shadow map, normalized [0..1]. */
+	EleaVec4f viewport[4];
+	/* Cascade split depths (main view space, negative z). */
+	float splits[4];
+} SehleDirectionalLightShadow;
+
 struct _SehleDirectionalLightInstance {
 	SehleLightInstance light_inst;
-	/* Shadow matrices */
-	/* fixme: Is this the right place? */
-	EleaMat4x4f v2s[4];
-	float splits[4];
-	/* Shadow camera (view + split-0 ortho projection), kept for debug ("see the
-	 * scene as the shadow camera sees it"). */
-	EleaMat3x4f shadow_view;
-	EleaMat4x4f shadow_projection;
+	/* Fitted shadow settings, used at light time to build v2s lookup matrices. */
+	SehleDirectionalLightShadow shadow;
 	/* Per-cascade shadow-space receiver bbox, captured at schedule time and
 	 * reused by set_shadow_lookup to refit each pass's near plane to the closest
 	 * caster once casters have been collected. */
 	EleaAABox3f receiver_bbox[4];
+	/* Shadow camera (view + split-0 ortho projection), kept for debug ("see the
+	 * scene as the shadow camera sees it"). */
+	EleaMat3x4f shadow_view;
+	EleaMat4x4f shadow_projection;
 };
 
 struct _SehleDirectionalLightImplementation {

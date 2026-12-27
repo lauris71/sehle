@@ -1,0 +1,18 @@
+/*
+ * Mirror surface vertex (single instance).
+ *
+ * Reuses the shared per-object push block (push-object.glsl): o2v_projection
+ * (mat4 @ 0). Passes object-space position to the fragment for reflection UV
+ * reconstruction.
+ */
+#include "push-object.glsl"
+
+layout(location=0) in vec3 vertex;
+
+layout(location=0) out vec3 interpolatedVertexObject;
+
+void main()
+{
+	interpolatedVertexObject = vertex;
+	gl_Position = o2v_projection * vec4(vertex, 1.0);
+}

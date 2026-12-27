@@ -20,7 +20,7 @@ sehle_vk_material_init (SehleVkEngine *vk)
 	if (vk->default_texture) return 1;
 
 	/* 1x1 white RGBA/BGRA fallback (order-independent white). */
-	SehleVkTexture *tex = sehle_vk_texture_new_2d (vk, 1, 1, 1, vk->color_format,
+	SehleVkTexture *tex = sehle_vk_texture_new_2d (vk, (const uint8_t *) "1x1_white", 1, 1, 1, vk->color_format,
 		VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 0);
 	if (!tex) {
 		fprintf (stderr, "SehleVulkan: cannot create default white texture\n");

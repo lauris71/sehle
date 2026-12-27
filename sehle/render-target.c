@@ -72,12 +72,12 @@ render_target_shutdown (AZObject *obj)
 }
 
 void
-sehle_render_target_setup (SehleRenderTarget *tgt, SehleEngine *engine, unsigned int width, unsigned int height)
+sehle_render_target_setup (SehleRenderTarget *tgt, SehleEngine *engine, const uint8_t *id, unsigned int width, unsigned int height)
 {
 	arikkei_return_if_fail (tgt != NULL);
 	arikkei_return_if_fail (SEHLE_IS_RENDER_TARGET(tgt));
 	arikkei_return_if_fail (engine != NULL);
-	sehle_resource_setup (&tgt->resource, engine, NULL);
+	sehle_resource_setup (&tgt->resource, engine, id);
 	tgt->width = width;
 	tgt->height = height;
 }
@@ -125,7 +125,7 @@ sehle_render_target_new_viewport (SehleEngine *engine, unsigned int width, unsig
 {
 	arikkei_return_val_if_fail (engine != NULL, NULL);
 	SehleRenderTarget *tgt = (SehleRenderTarget *) az_object_new (SEHLE_TYPE_RENDER_TARGET);
-	sehle_render_target_setup (tgt, engine, width, height);
+	sehle_render_target_setup (tgt, engine, (const uint8_t *) "viewport", width, height);
 	sehle_resource_set_sate (&tgt->resource, SEHLE_RESOURCE_STATE_MODIFIED);
 	return tgt;
 }

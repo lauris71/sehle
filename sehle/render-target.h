@@ -50,7 +50,7 @@ void sehle_render_target_resize (SehleRenderTarget *tgt, unsigned int width, uns
 SehleRenderTarget *sehle_render_target_new_viewport (SehleEngine *engine, unsigned int width, unsigned int height);
 
 /* For subclass implementations */
-void sehle_render_target_setup (SehleRenderTarget *tgt, SehleEngine *engine, unsigned int width, unsigned int height);
+void sehle_render_target_setup (SehleRenderTarget *tgt, SehleEngine *engine, const uint8_t *id, unsigned int width, unsigned int height);
 void sehle_render_target_attach_color_texture (SehleRenderTarget *tgt, SehleTexture2D *tex2d, unsigned int attachment);
 void sehle_render_target_attach_depth_texture (SehleRenderTarget *tgt, SehleTexture2D *tex2d);
 

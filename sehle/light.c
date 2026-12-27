@@ -282,7 +282,9 @@ sehle_light_get_shadow_texture (SehleLightImplementation *impl, SehleLightInstan
 	}
 	/* Default fallback: a private per-light depth-only target, created lazily. */
 	if (!inst->shadow_target) {
-		inst->shadow_target = (SehleRenderTarget *) sehle_render_target_texture_new_depth (ctx->engine, SEHLE_LIGHT_DEFAULT_SHADOW_SIZE, SEHLE_LIGHT_DEFAULT_SHADOW_SIZE, NULL);
+		uint8_t id[32];
+		snprintf ((char *) id, sizeof(id), "shadow-tgt-%p", inst);
+		inst->shadow_target = (SehleRenderTarget *) sehle_render_target_texture_new_depth (ctx->engine, id, SEHLE_LIGHT_DEFAULT_SHADOW_SIZE, SEHLE_LIGHT_DEFAULT_SHADOW_SIZE, NULL);
 		if (!inst->shadow_target) return NULL;
 	}
 	if (target_out) *target_out = inst->shadow_target;

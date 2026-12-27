@@ -99,13 +99,13 @@ create_render_pass (SehleVkRenderTarget *rt)
 		a->storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 		a->stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 		a->stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-		/* LOAD preserves the previous pass's contents, so the attachment enters
-		 * in the layout that pass left it in (SHADER_READ_ONLY_OPTIMAL is also
-		 * this render pass's final layout); CLEAR discards and may enter
-		 * undefined. */
-		a->initialLayout = (rt->color_load_op == VK_ATTACHMENT_LOAD_OP_LOAD)
-			? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-			: VK_IMAGE_LAYOUT_UNDEFINED;
+		/* The color attachment is always sampled by a later pass (deferred light,
+		 * reflection, or present), and it is created in SHADER_READ_ONLY_OPTIMAL
+		 * (texture_2d_build_vk), so both CLEAR and LOAD enter it in that layout:
+		 * CLEAR discards the previous contents, LOAD preserves them. Declaring
+		 * SHADER_READ_ONLY explicitly (rather than UNDEFINED) keeps the layout
+		 * tracked consistently when the same render pass re-runs each frame. */
+		a->initialLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 		/* Sampled by a later pass (deferred GBuffer) or by the post-process. */
 		a->finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 	}

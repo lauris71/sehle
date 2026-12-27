@@ -120,6 +120,7 @@ ADD_LIBRARY(sehle STATIC
 	material-depth.c material-depth.h
 	material-dns.c material-dns.h
 	material-foliage.c material-foliage.h
+	material-mirror.c material-mirror.h
 	material-occlusion.c material-occlusion.h
 	material-reflecting.c material-reflecting.h
 	material-terrain.c material-terrain.h

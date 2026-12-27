@@ -97,10 +97,14 @@ sehle_material_bind (SehleMaterialImplementation *impl, SehleMaterialInstance *i
 void
 sehle_material_set_texture (SehleMaterialInstance *inst, unsigned int idx, SehleTexture *tex)
 {
+	if (inst->textures[idx] == tex) return;
 	if (inst->textures[idx]) {
 		az_object_unref (AZ_OBJECT (inst->textures[idx]));
 	}
 	inst->textures[idx] = tex;
+	if (inst->textures[idx]) {
+		az_object_ref (AZ_OBJECT (inst->textures[idx]));
+	}
 }
 
 void

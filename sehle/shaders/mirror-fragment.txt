@@ -1,0 +1,36 @@
+/* Mirror surface: planar reflection.
+ *
+ * The surface is a flat quad in object space (z = 0); the reflection transform
+ * o2v_projection_reflection already maps object-space surface positions to the
+ * reflection texture's [0..1] UVs (projection * bias baked in on the host, see
+ * sehle_material_reflecting_set_o2v_reflection). When no reflection was
+ * rendered (recursion cut-off) the surface falls back to a neutral gray
+ * multiplied by the tint.
+ *
+ * The mirrored render flips the camera's up axis to restore right-handed
+ * winding, but the sampler's transform is built from the true inverse of that
+ * camera, so no compensation flip is needed here.
+ */
+
+uniform mat4 o2v_projection_reflection;
+uniform vec4 mirror_color;
+uniform float has_reflection;
+
+uniform sampler2D reflection_sampler;
+
+in vec3 interpolatedVertexObject;
+
+out vec4 color_fragment;
+
+void main()
+{
+	vec3 reflect_color;
+	if (has_reflection > 0.5) {
+		vec4 vClipReflection = o2v_projection_reflection * vec4(interpolatedVertexObject.x, interpolatedVertexObject.y, 0.0, 1.0);
+		vec2 vTextureReflection = vClipReflection.st / vClipReflection.q;
+		reflect_color = texture (reflection_sampler, vTextureReflection).rgb;
+	} else {
+		reflect_color = vec3(0.5, 0.5, 0.5);
+	}
+	color_fragment = vec4(mirror_color.rgb * reflect_color, mirror_color.a);
+}

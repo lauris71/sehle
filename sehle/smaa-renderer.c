@@ -210,12 +210,12 @@ SehleSMAARenderer *sehle_smaa_renderer_new (SehleEngine *engine, unsigned int wi
 	SEHLE_CHECK_ERRORS (0);
 	if (!edges_tgt) {
 		SehleTexture2D *tex = edges_tex;
-		if (!edges_tex) tex = sehle_texture_2d_new (engine, NULL);
+		if (!edges_tex) tex = sehle_texture_2d_new (engine, (const unsigned char *) "SehleSMAAEdgesTexture");
 		sehle_texture_2d_set_size (tex, width, height);
 		sehle_texture_2d_set_format (tex, SEHLE_TEXTURE_RGB, SEHLE_TEXTURE_U8, SEHLE_TEXTURE_COLOR_SPACE_LINEAR);
 		sehle_texture_2d_set_filter (tex, SEHLE_TEXTURE_FILTER_LINEAR, SEHLE_TEXTURE_FILTER_LINEAR);
 		sehle_texture_2d_set_mapping (tex, 1);
-		rend->targets[SEHLE_SMAA_EDGES_TARGET] = sehle_render_target_texture_new_tex (engine, tex, 0, 0);
+		rend->targets[SEHLE_SMAA_EDGES_TARGET] = sehle_render_target_texture_new_tex (engine, (const uint8_t *) "smaa-edges", tex, 0, 0);
 		if (!edges_tex) az_object_unref (AZ_OBJECT (tex));
 	} else {
 		az_object_ref (AZ_OBJECT(edges_tgt));
@@ -224,12 +224,12 @@ SehleSMAARenderer *sehle_smaa_renderer_new (SehleEngine *engine, unsigned int wi
 	SEHLE_CHECK_ERRORS (0);
 	if (!blend_tgt) {
 		SehleTexture2D *tex = blend_tex;
-		if (!blend_tex) tex = sehle_texture_2d_new (engine, NULL);
+		if (!blend_tex) tex = sehle_texture_2d_new (engine, (const unsigned char *) "SehleSMAABlendTexture");
 		sehle_texture_2d_set_size (tex, width, height);
 		sehle_texture_2d_set_format (tex, SEHLE_TEXTURE_RGBA, SEHLE_TEXTURE_U8, SEHLE_TEXTURE_COLOR_SPACE_LINEAR);
 		sehle_texture_2d_set_filter (tex, SEHLE_TEXTURE_FILTER_LINEAR, SEHLE_TEXTURE_FILTER_LINEAR);
 		sehle_texture_2d_set_mapping (tex, 1);
-		rend->targets[SEHLE_SMAA_WEIGHTS_TARGET] = sehle_render_target_texture_new_tex (engine, tex, 0, 0);
+		rend->targets[SEHLE_SMAA_WEIGHTS_TARGET] = sehle_render_target_texture_new_tex (engine, (const uint8_t *) "smaa-weights", tex, 0, 0);
 		if (!blend_tex) az_object_unref (AZ_OBJECT(tex));
 	} else {
 		az_object_ref (AZ_OBJECT(blend_tgt));

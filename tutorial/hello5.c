@@ -211,8 +211,8 @@ main(int argc, const char **argv)
     /*
      * Create deferred and framebuffer targets.
      */
-    SehleRenderTargetDeferred *tgt_gbuf = sehle_render_target_deferred_new(engine, width, height);
-    SehleRenderTargetTexture *tgt_fbuf = sehle_render_target_texture_new(engine, width, height, SEHLE_TEXTURE_RGBA, SEHLE_TEXTURE_U8, 1, 1);
+    SehleRenderTargetDeferred *tgt_gbuf = sehle_render_target_deferred_new(engine, (const uint8_t *) "scene-gbuffer", width, height);
+    SehleRenderTargetTexture *tgt_fbuf = sehle_render_target_texture_new(engine, (const uint8_t *) "scene-framebuffer", width, height, SEHLE_TEXTURE_RGBA, SEHLE_TEXTURE_U8, 1, 1);
     sehle_render_target_texture_set_depth(tgt_fbuf, 1, tgt_gbuf->tex[SEHLE_RENDER_TARGET_TEXTURE_DEPTH]);
 
     /*

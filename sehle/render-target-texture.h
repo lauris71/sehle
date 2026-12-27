@@ -67,13 +67,13 @@ unsigned int sehle_render_target_texture_get_type (void);
 /*
  * If color or depth texture format or size differs from requested values it is reshaped silently
  */
-SehleRenderTargetTexture *sehle_render_target_texture_new_full (SehleEngine *engine, unsigned int width, unsigned int height,
+SehleRenderTargetTexture *sehle_render_target_texture_new_full (SehleEngine *engine, const uint8_t *id, unsigned int width, unsigned int height,
 	unsigned int has_color, SehleTexture2D *color_texture, unsigned int texture_format, unsigned int channel_format,
 	unsigned int has_depth, unsigned int depth_is_texture, SehleTexture2D *depth_texture, unsigned int depth_format, unsigned int depth_channel);
 
 /* These create FLOAT24 DEPTH_STENCIL depth texture or renderbuffer */
-SehleRenderTargetTexture *sehle_render_target_texture_new (SehleEngine *engine, unsigned int width, unsigned int height, unsigned int texture_format, unsigned int channel_format, unsigned int has_depth, unsigned int has_depth_texture);
-SehleRenderTargetTexture *sehle_render_target_texture_new_tex (SehleEngine *engine, SehleTexture2D *texture, unsigned int has_depth, unsigned int has_depth_texture);
+SehleRenderTargetTexture *sehle_render_target_texture_new (SehleEngine *engine, const uint8_t *id, unsigned int width, unsigned int height, unsigned int texture_format, unsigned int channel_format, unsigned int has_depth, unsigned int has_depth_texture);
+SehleRenderTargetTexture *sehle_render_target_texture_new_tex (SehleEngine *engine, const uint8_t *id, SehleTexture2D *texture, unsigned int has_depth, unsigned int has_depth_texture);
 
 /*
  * Depth-only shadow map target: no color attachment, depth written (CLEAR/STORE)
@@ -82,7 +82,7 @@ SehleRenderTargetTexture *sehle_render_target_texture_new_tex (SehleEngine *engi
  * referenced (caller may release its own reference). Use
  * sehle_render_target_texture_get_depth to obtain the result later.
  */
-SehleRenderTargetTexture *sehle_render_target_texture_new_depth (SehleEngine *engine, unsigned int width, unsigned int height, SehleTexture2D *depth_texture);
+SehleRenderTargetTexture *sehle_render_target_texture_new_depth (SehleEngine *engine, const uint8_t *id, unsigned int width, unsigned int height, SehleTexture2D *depth_texture);
 
 /* Get new reference to texture or NULL if not present */
 SehleTexture2D *sehle_render_target_texture_get_color (SehleRenderTargetTexture *ttex);

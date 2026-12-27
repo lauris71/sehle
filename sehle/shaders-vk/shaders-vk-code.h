@@ -79,6 +79,14 @@ extern const char lightvolume_fragment_txt_0_data[];
 extern unsigned int lightvolume_fragment_txt_0_size;
 extern uint64_t lightvolume_fragment_txt_size;
 
+extern const char mirror_fragment_txt_0_data[];
+extern unsigned int mirror_fragment_txt_0_size;
+extern uint64_t mirror_fragment_txt_size;
+
+extern const char mirror_vertex_txt_0_data[];
+extern unsigned int mirror_vertex_txt_0_size;
+extern uint64_t mirror_vertex_txt_size;
+
 extern const char object_params_glsl_0_data[];
 extern unsigned int object_params_glsl_0_size;
 extern uint64_t object_params_glsl_size;

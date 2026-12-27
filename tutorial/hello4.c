@@ -433,11 +433,11 @@ main(int argc, const char **argv)
     /*
      * Deferred target
      */
-	SehleRenderTargetDeferred *tgt_gbuf = sehle_render_target_deferred_new (engine, width, height);
+	SehleRenderTargetDeferred *tgt_gbuf = sehle_render_target_deferred_new (engine, (const uint8_t *) "scene-gbuffer", width, height);
     /*
      * Framebuffer target
      */
-    SehleRenderTargetTexture *tgt_fbuf = sehle_render_target_texture_new (engine, width, height, SEHLE_TEXTURE_RGBA, SEHLE_TEXTURE_F16, 1, 1);
+    SehleRenderTargetTexture *tgt_fbuf = sehle_render_target_texture_new (engine, (const uint8_t *) "scene-framebuffer", width, height, SEHLE_TEXTURE_RGBA, SEHLE_TEXTURE_F16, 1, 1);
 	SEHLE_CHECK_ERRORS (0);
 	/* Share single depth texture between framebuffer and gbuffer */
 	sehle_render_target_texture_set_depth (tgt_fbuf, 1, tgt_gbuf->tex[SEHLE_RENDER_TARGET_TEXTURE_DEPTH]);

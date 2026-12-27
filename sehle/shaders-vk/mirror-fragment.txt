@@ -1,0 +1,41 @@
+/*
+ * Mirror surface fragment.
+ *
+ * Planar reflection: the reflection transform o2v_projection_reflection already
+ * maps object-space surface positions to the reflection texture's [0..1] UVs
+ * (projection * bias baked in by sehle_material_reflecting_set_o2v_reflection),
+ * so it is written raw (no clip correction). When no reflection was rendered
+ * (recursion cut-off) the surface falls back to a neutral gray multiplied by
+ * the tint.
+ *
+ * Vulkan texture v is top-down (v=0 at the top) while o2v_projection_reflection
+ * produces GL bottom-up [0,1] coordinates (the reflection renders through a
+ * clip-corrected, Y-flipped projection), so V is flipped on lookup — same as
+ * the shadow-map lookup in light-fragment.glsl.
+ */
+
+layout(push_constant) uniform MirrorPush {
+	layout(offset = 128) mat4 o2v_projection_reflection;
+	layout(offset = 192) vec4 mirror_color;
+	layout(offset = 208) float has_reflection;
+};
+
+layout(set=0, binding=3) uniform sampler2D reflection_sampler;
+
+layout(location=0) in vec3 interpolatedVertexObject;
+
+layout(location=0) out vec4 color_fragment;
+
+void main()
+{
+	vec3 reflect_color;
+	if (has_reflection > 0.5) {
+		vec4 vClipReflection = o2v_projection_reflection * vec4(interpolatedVertexObject.x, interpolatedVertexObject.y, 0.0, 1.0);
+		vec2 vTextureReflection = vClipReflection.st / vClipReflection.q;
+		vTextureReflection.y = 1.0 - vTextureReflection.y;
+		reflect_color = texture (reflection_sampler, vTextureReflection).rgb;
+	} else {
+		reflect_color = vec3(0.5, 0.5, 0.5);
+	}
+	color_fragment = vec4(mirror_color.rgb * reflect_color, mirror_color.a);
+}

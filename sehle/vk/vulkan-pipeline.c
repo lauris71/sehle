@@ -697,6 +697,7 @@ program_family (SehleProgram *prog)
 	if (strstr (id, "Sehle::LightVolume")) return 5;
 	if (strstr (id, "Sehle::Light_")) return 4;
 	if (strstr (id, "Sehle::Occlusion")) return 6;
+	if (strstr (id, "Sehle::Mirror")) return 7;
 	return 0;
 }
 
@@ -814,6 +815,28 @@ sehle_vk_uniform_resolve (SehleProgram *prog, const char *name, unsigned int *ti
 		/* Fall through for o2v / o2v_projection: the occlusion program shares
 		 * the standard per-object transform prefix, resolved by the generic
 		 * mappings below (PUSH @0 / @64). */
+	}
+
+	/* Mirror program (family 7): reads the reflected scene from the material
+	 * descriptor set and multiplies it onto the surface tint; the reflection UV
+	 * transform and tint live in the mirror material push block. o2v_projection
+	 * is handled by the generic per-object mapping below. */
+	if (family == 7) {
+		if (!strcmp (name, "o2v_projection_reflection")) {
+			*tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_MIRROR_OFFSET_O2V_PROJECTION_REFLECTION; return 1;
+		}
+		if (!strcmp (name, "mirror_color")) {
+			*tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_MIRROR_OFFSET_COLOR;
+			*components = 4; *stride = 4; return 1;
+		}
+		if (!strcmp (name, "has_reflection")) {
+			*tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_MIRROR_OFFSET_HAS_REFLECTION;
+			*components = 1; *stride = 1; return 1;
+		}
+		if (!strcmp (name, "reflection_sampler")) {
+			*tier = SEHLE_VK_UNIFORM_SAMPLER; *offset = SEHLE_VK_BINDING_SAMPLER_BASE; return 1;
+		}
+		/* Fall through for o2v / o2v_projection (generic per-object mappings). */
 	}
 
 	/* Samplers. */

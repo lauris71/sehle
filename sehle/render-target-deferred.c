@@ -167,17 +167,19 @@ render_target_deferred_build_vk (SehleRenderTargetDeferred *deftgt)
 #endif
 
 SehleRenderTargetDeferred *
-sehle_render_target_deferred_new (SehleEngine *engine, unsigned int width, unsigned int height)
+sehle_render_target_deferred_new (SehleEngine *engine, const uint8_t *id, unsigned int width, unsigned int height)
 {
 	static unsigned int formats[] = { SEHLE_TEXTURE_DEPTH, SEHLE_TEXTURE_RGBA, SEHLE_TEXTURE_RGBA, SEHLE_TEXTURE_RGBA };
 	static unsigned int channel_types[] = { SEHLE_TEXTURE_D24, SEHLE_TEXTURE_U8, SEHLE_TEXTURE_U8, SEHLE_TEXTURE_U8 };
 	arikkei_return_val_if_fail (engine != NULL, NULL);
 
 	SehleRenderTargetDeferred *tgt = (SehleRenderTargetDeferred *) az_object_new (SEHLE_TYPE_RENDER_TARGET_DEFERRED);
-	sehle_render_target_setup (SEHLE_RENDER_TARGET(tgt), engine, width, height);
+	sehle_render_target_setup (SEHLE_RENDER_TARGET(tgt), engine, id, width, height);
 
 	for (int i = 0; i < SEHLE_RENDER_TARGET_NUM_TEXTURE_TYPES; i++) {
-		tgt->tex[i] = sehle_texture_2d_new (engine, NULL);
+		uint8_t texid[32];
+		snprintf ((char *) texid, sizeof(texid), "%s-t%d", id, i);
+		tgt->tex[i] = sehle_texture_2d_new (engine, texid);
 		if (i != 2) {
 			sehle_texture_2d_set_format (tgt->tex[i], formats[i], channel_types[i], SEHLE_TEXTURE_COLOR_SPACE_LINEAR);
 		} else {

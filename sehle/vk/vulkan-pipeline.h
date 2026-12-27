@@ -136,6 +136,24 @@ typedef struct _SehleVkObjectParams {
 #define SEHLE_VK_OCCLUSION_OFFSET_INNER_RADIUS     212  /* float */
 #define SEHLE_VK_OCCLUSION_OFFSET_STRENGTH         216  /* float */
 
+/* ---------------------------------------------------------------------------
+ * Mirror material push block (family 7).
+ *
+ * Reuses the shared ObjectPush prefix (o2v_projection mat4 @ 0, o2v mat4x3 @ 64)
+ * from push-object.glsl; the mirror-specific members start at the material base
+ * 128 exactly like DNS/occlusion. Total extent 216 bytes.
+ *
+ * o2v_projection_reflection is bias * proj * o2v_refl, which already maps
+ * object-space directly to the reflection texture's [0..1] UVs (the bias is
+ * baked in by sehle_material_reflecting_set_o2v_reflection), so it is written
+ * raw (no clip correction).
+ *
+ * Keep in sync with mirror-fragment.txt (Vulkan).
+ */
+#define SEHLE_VK_MIRROR_OFFSET_O2V_PROJECTION_REFLECTION 128  /* mat4 (64 bytes) */
+#define SEHLE_VK_MIRROR_OFFSET_COLOR                    192  /* vec4 */
+#define SEHLE_VK_MIRROR_OFFSET_HAS_REFLECTION           208  /* float */
+
 /* Descriptor bindings for the light program's descriptor set (GBuffer samplers
  * 0..3, plus shadow/density 5/6; binding 4 is a reserved gap). */
 #define SEHLE_VK_LIGHT_BINDING_DEPTH 0

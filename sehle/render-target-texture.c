@@ -204,7 +204,7 @@ render_target_texture_build_vk (SehleRenderTargetTexture *ttex)
 }
 #endif
 
-SehleRenderTargetTexture *sehle_render_target_texture_new_full (SehleEngine *engine, unsigned int width, unsigned int height,
+SehleRenderTargetTexture *sehle_render_target_texture_new_full (SehleEngine *engine, const uint8_t *id, unsigned int width, unsigned int height,
 	unsigned int has_color, SehleTexture2D *color_texture, unsigned int texture_format, unsigned int channel_format,
 	unsigned int has_depth, unsigned int depth_is_texture, SehleTexture2D *depth_texture, unsigned int depth_format, unsigned int depth_channel)
 {
@@ -220,7 +220,7 @@ SehleRenderTargetTexture *sehle_render_target_texture_new_full (SehleEngine *eng
 	arikkei_return_val_if_fail (!has_depth || (depth_format != SEHLE_TEXTURE_DEPTH_STENCIL) || (depth_channel == SEHLE_TEXTURE_D24), NULL);
 
 	SehleRenderTargetTexture *ttex = (SehleRenderTargetTexture *) az_object_new (SEHLE_TYPE_RENDER_TARGET_TEXTURE);
-	sehle_render_target_setup (&ttex->render_target, engine, width, height);
+	sehle_render_target_setup (&ttex->render_target, engine, id, width, height);
 
 	ttex->texture_format = texture_format;
 	ttex->channel_format = channel_format;
@@ -229,7 +229,9 @@ SehleRenderTargetTexture *sehle_render_target_texture_new_full (SehleEngine *eng
 			az_object_ref (AZ_OBJECT (color_texture));
 			ttex->texcolor = color_texture;
 		} else {
-			ttex->texcolor = sehle_texture_2d_new (engine, NULL);
+			uint8_t texid[32];
+			snprintf ((char *) texid, sizeof(texid), "%s-color", id);
+			ttex->texcolor = sehle_texture_2d_new (engine, texid);
 			sehle_texture_2d_set_format (ttex->texcolor, ttex->texture_format, ttex->channel_format, SEHLE_TEXTURE_COLOR_SPACE_LINEAR);
 			sehle_texture_2d_set_filter (ttex->texcolor, SEHLE_TEXTURE_FILTER_LINEAR, SEHLE_TEXTURE_FILTER_LINEAR);
 		}
@@ -245,7 +247,9 @@ SehleRenderTargetTexture *sehle_render_target_texture_new_full (SehleEngine *eng
 				az_object_ref (AZ_OBJECT (depth_texture));
 				ttex->texdepth = depth_texture;
 			} else {
-				ttex->texdepth = sehle_texture_2d_new (engine, NULL);
+				uint8_t texid[32];
+				snprintf ((char *) texid, sizeof(texid), "%s-depth", id);
+				ttex->texdepth = sehle_texture_2d_new (engine, texid);
 				sehle_texture_2d_set_format (ttex->texdepth, SEHLE_TEXTURE_DEPTH, SEHLE_TEXTURE_D24, SEHLE_TEXTURE_COLOR_SPACE_LINEAR);
 				sehle_texture_2d_set_filter (ttex->texdepth, SEHLE_TEXTURE_FILTER_LINEAR, SEHLE_TEXTURE_FILTER_LINEAR);
 			}
@@ -256,7 +260,9 @@ SehleRenderTargetTexture *sehle_render_target_texture_new_full (SehleEngine *eng
 			/* Vulkan has no renderbuffer object; use a private depth texture so
 			 * the attachment is a samplable VkImage built with
 			 * DEPTH_STENCIL_ATTACHMENT usage. */
-			ttex->texdepth = sehle_texture_2d_new (engine, NULL);
+			uint8_t texid[32];
+			snprintf ((char *) texid, sizeof(texid), "%s-depth", id);
+			ttex->texdepth = sehle_texture_2d_new (engine, texid);
 			sehle_texture_2d_set_format (ttex->texdepth, depth_format, depth_channel, SEHLE_TEXTURE_COLOR_SPACE_LINEAR);
 			sehle_texture_2d_set_filter (ttex->texdepth, SEHLE_TEXTURE_FILTER_LINEAR, SEHLE_TEXTURE_FILTER_LINEAR);
 			sehle_texture_2d_set_size (ttex->texdepth, width, height);
@@ -269,21 +275,21 @@ SehleRenderTargetTexture *sehle_render_target_texture_new_full (SehleEngine *eng
 }
 
 SehleRenderTargetTexture *
-sehle_render_target_texture_new (SehleEngine *engine, unsigned int width, unsigned int height, unsigned int texture_format, unsigned int channel_format, unsigned int has_depth, unsigned int has_depth_texture)
+sehle_render_target_texture_new (SehleEngine *engine, const uint8_t *id, unsigned int width, unsigned int height, unsigned int texture_format, unsigned int channel_format, unsigned int has_depth, unsigned int has_depth_texture)
 {
-	return sehle_render_target_texture_new_full (engine, width, height, 1, NULL, texture_format, channel_format, has_depth, has_depth_texture, NULL, SEHLE_TEXTURE_DEPTH_STENCIL, SEHLE_TEXTURE_D24);
+	return sehle_render_target_texture_new_full (engine, id, width, height, 1, NULL, texture_format, channel_format, has_depth, has_depth_texture, NULL, SEHLE_TEXTURE_DEPTH_STENCIL, SEHLE_TEXTURE_D24);
 }
 
 SehleRenderTargetTexture *
-sehle_render_target_texture_new_tex (SehleEngine *engine, SehleTexture2D *texture, unsigned int has_depth, unsigned int has_depth_texture)
+sehle_render_target_texture_new_tex (SehleEngine *engine, const uint8_t *id, SehleTexture2D *texture, unsigned int has_depth, unsigned int has_depth_texture)
 {
-	return sehle_render_target_texture_new_full (engine, texture->width, texture->height, 1, texture, texture->texture.format, texture->texture.chtype, has_depth, has_depth_texture, NULL, SEHLE_TEXTURE_DEPTH_STENCIL, SEHLE_TEXTURE_D24);
+	return sehle_render_target_texture_new_full (engine, id, texture->width, texture->height, 1, texture, texture->texture.format, texture->texture.chtype, has_depth, has_depth_texture, NULL, SEHLE_TEXTURE_DEPTH_STENCIL, SEHLE_TEXTURE_D24);
 }
 
 SehleRenderTargetTexture *
-sehle_render_target_texture_new_depth (SehleEngine *engine, unsigned int width, unsigned int height, SehleTexture2D *depth_texture)
+sehle_render_target_texture_new_depth (SehleEngine *engine, const uint8_t *id, unsigned int width, unsigned int height, SehleTexture2D *depth_texture)
 {
-	SehleRenderTargetTexture *ttex = sehle_render_target_texture_new_full (engine, width, height,
+	SehleRenderTargetTexture *ttex = sehle_render_target_texture_new_full (engine, id, width, height,
 		0, NULL, 0, 0,
 		1, 1, depth_texture, SEHLE_TEXTURE_DEPTH, SEHLE_TEXTURE_D24);
 	if (ttex) ttex->depth_sample = 1;
@@ -335,7 +341,9 @@ sehle_render_target_texture_replace_color (SehleRenderTargetTexture *ttex, Sehle
 	arikkei_return_val_if_fail (ttex->texcolor, NULL);
 	if (new_texture == ttex->texcolor) return new_texture;
 	if (!new_texture) {
-		new_texture = sehle_texture_2d_new (ttex->render_target.resource.engine, NULL);
+		uint8_t texid[32];
+		snprintf ((char *) texid, sizeof(texid), "%s-color-replacement", ttex->render_target.resource.id);
+		new_texture = sehle_texture_2d_new (ttex->render_target.resource.engine, texid);
 		sehle_texture_2d_set_filter (new_texture, SEHLE_TEXTURE_FILTER_LINEAR, SEHLE_TEXTURE_FILTER_LINEAR);
 	}
 	SehleTexture2D *old_texture = sehle_render_target_texture_get_color (ttex);

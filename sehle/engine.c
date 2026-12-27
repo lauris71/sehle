@@ -398,23 +398,30 @@ random_float(float min, float max) {
 }
 
 SehleTexture2D *
-sehle_engine_get_standard_texture(SehleEngine *engine, unsigned int type) {
+sehle_engine_get_standard_texture(SehleEngine *engine, unsigned int type)
+{
     if (type == SEHLE_TEXTURE_NONE) return NULL;
     if (!engine->textures[type]) {
         NRPixBlock px;
+        const char *name = NULL;
         if (type == SEHLE_TEXTURE_BLACK) {
+            name = "black";
             static const uint8_t b[] = {0, 0, 0};
             nr_pixblock_setup_extern(&px, NR_PIXBLOCK_MODE_R8G8B8, 0, 0, 1, 1, (uint8_t *) b, 4, 0, 0);
         } else if (type == SEHLE_TEXTURE_WHITE) {
+            name = "white";
             static const uint8_t b[] = {255, 255, 255};
             nr_pixblock_setup_extern(&px, NR_PIXBLOCK_MODE_R8G8B8, 0, 0, 1, 1, (uint8_t *) b, 4, 0, 0);
         } else if (type == SEHLE_TEXTURE_BLUE) {
+            name = "blue";
             static const uint8_t b[] = {127, 127, 255};
             nr_pixblock_setup_extern(&px, NR_PIXBLOCK_MODE_R8G8B8, 0, 0, 1, 1, (uint8_t *) b, 4, 0, 0);
         } else if (type == SEHLE_TEXTURE_TRANSPARENT) {
+            name = "transparent";
             static const uint8_t b[] = {0, 0, 0, 0};
             nr_pixblock_setup_extern(&px, NR_PIXBLOCK_MODE_R8G8B8, 0, 0, 1, 1, (uint8_t *) b, 4, 0, 0);
         } else if (type == SEHLE_TEXTURE_NOISE_16X16) {
+            name = "noise_16x16";
             uint8_t b[1024];
             for (unsigned int r = 0; r < 16; r++) {
                 for (unsigned int c = 0; c < 16; c++) {
@@ -424,7 +431,7 @@ sehle_engine_get_standard_texture(SehleEngine *engine, unsigned int type) {
             nr_pixblock_setup_extern(&px, NR_PIXBLOCK_MODE_R8G8B8A8N, 0, 0, 16, 16, (uint8_t *) b, 64, 0, 0);
         }
         px.empty = 0;
-        engine->textures[type] = sehle_texture_2d_new(engine, NULL);
+        engine->textures[type] = sehle_texture_2d_new(engine, (const uint8_t *) name);
         sehle_texture_2d_set_filter(engine->textures[type], SEHLE_TEXTURE_FILTER_NEAREST, SEHLE_TEXTURE_FILTER_NEAREST);
         sehle_texture_2d_set_pixels_from_pixblock(engine->textures[type], &px);
         nr_pixblock_release(&px);

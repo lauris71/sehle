@@ -4,6 +4,8 @@
 // Copyright (C) Lauris Kaplinski 2026
 //
 
+#define VERBOSE 1
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -120,7 +122,7 @@ find_memory_type (SehleVkEngine *vk, uint32_t type_filter, VkMemoryPropertyFlags
  */
 
 SehleVkTexture *
-sehle_vk_texture_new_2d (SehleVkEngine *vk, uint32_t width, uint32_t height,
+sehle_vk_texture_new_2d (SehleVkEngine *vk, const uint8_t *name, uint32_t width, uint32_t height,
 	uint32_t mip_levels, VkFormat format, VkImageUsageFlags usage, unsigned int depth)
 {
 	SehleVkTexture *tex = (SehleVkTexture *) calloc (1, sizeof (SehleVkTexture));
@@ -158,6 +160,7 @@ sehle_vk_texture_new_2d (SehleVkEngine *vk, uint32_t width, uint32_t height,
 		fprintf (stderr, "SehleVulkan: vkCreateImage failed: %d\n", (int) result);
 		goto error;
 	}
+	if (VERBOSE) fprintf(stderr, "SehleVulkan:texture_new_2d:vkImage %s : %p\n", name, tex->image);
 
 	VkMemoryRequirements reqs;
 	vkGetImageMemoryRequirements (vk->device, tex->image, &reqs);
@@ -202,6 +205,7 @@ sehle_vk_texture_new_2d (SehleVkEngine *vk, uint32_t width, uint32_t height,
 		fprintf (stderr, "SehleVulkan: vkCreateImageView failed\n");
 		goto error;
 	}
+	if (VERBOSE) fprintf(stderr, "SehleVulkan:texture_new_2d:vkImageView %s : %p\n", name, tex->view);
 
 	return tex;
 
@@ -595,4 +599,51 @@ unsigned int
 sehle_vk_texture_is_depth (SehleVkTexture *tex)
 {
 	return tex->depth;
+}
+
+void
+sehle_vk_texture_init_as_shader_read (SehleVkTexture *tex)
+{
+	if (!tex || !tex->vk || tex->image == VK_NULL_HANDLE || tex->depth) return;
+	SehleVkEngine *vk = tex->vk;
+
+	VkCommandBufferAllocateInfo alloc;
+	memset (&alloc, 0, sizeof (alloc));
+	alloc.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+	alloc.commandPool = vk->command_pool;
+	alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+	alloc.commandBufferCount = 1;
+	VkCommandBuffer cmd;
+	if (vkAllocateCommandBuffers (vk->device, &alloc, &cmd) != VK_SUCCESS) return;
+
+	VkCommandBufferBeginInfo begin;
+	memset (&begin, 0, sizeof (begin));
+	begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+	begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+	vkBeginCommandBuffer (cmd, &begin);
+
+	image_barrier (cmd, tex->image, VK_IMAGE_ASPECT_COLOR_BIT, 0, tex->mip_levels,
+		VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+		0, VK_ACCESS_SHADER_READ_BIT,
+		VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+
+	vkEndCommandBuffer (cmd);
+
+	VkSubmitInfo submit;
+	memset (&submit, 0, sizeof (submit));
+	submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+	submit.commandBufferCount = 1;
+	submit.pCommandBuffers = &cmd;
+
+	VkFenceCreateInfo fence_info;
+	memset (&fence_info, 0, sizeof (fence_info));
+	fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+	VkFence fence;
+	vkCreateFence (vk->device, &fence_info, NULL, &fence);
+	vkQueueSubmit (vk->graphics_queue, 1, &submit, fence);
+	vkWaitForFences (vk->device, 1, &fence, VK_TRUE, UINT64_MAX);
+	vkDestroyFence (vk->device, fence, NULL);
+	fprintf(stderr, "SehleVulkan:texture_init_as_shader_read: vkImage %p\n", tex->image);
+
+	vkFreeCommandBuffers (vk->device, vk->command_pool, 1, &cmd);
 }

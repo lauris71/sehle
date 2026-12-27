@@ -36,7 +36,7 @@ unsigned int sehle_vk_texture_format (unsigned int format, unsigned int chtype, 
 /* Create a 2D texture storage. `usage` must include the bits
  * VK_IMAGE_USAGE_SAMPLED_BIT | TRANSFER_SRC | TRANSFER_DST; `depth` selects the
  * depth(-stencil) aspect for the image view and layout barriers. */
-SehleVkTexture *sehle_vk_texture_new_2d (SehleVkEngine *vk, uint32_t width, uint32_t height,
+SehleVkTexture *sehle_vk_texture_new_2d (SehleVkEngine *vk, const uint8_t *name, uint32_t width, uint32_t height,
 	uint32_t mip_levels, VkFormat format, VkImageUsageFlags usage, unsigned int depth);
 void sehle_vk_texture_delete (SehleVkTexture *tex);
 
@@ -70,6 +70,15 @@ VkFormat sehle_vk_texture_get_format (SehleVkTexture *tex);
 /* Non-zero if the image uses the depth(-stencil) aspect (sampled during the
  * deferred-light pass in the read-only depth layout). */
 unsigned int sehle_vk_texture_is_depth (SehleVkTexture *tex);
+
+/*
+ * Immediately transition a freshly-created (UNDEFINED) color image to
+ * SHADER_READ_ONLY (one-shot command buffer + submit + wait). Used for color
+ * render targets so their "resting" layout matches the sampled layout declared
+ * by later render passes, avoiding a MoltenVK validation-layer layout-tracking
+ * gap on re-rendered sampled attachments.
+ */
+void sehle_vk_texture_init_as_shader_read (SehleVkTexture *tex);
 
 #ifdef __cplusplus
 };

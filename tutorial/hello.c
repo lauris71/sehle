@@ -128,7 +128,7 @@ run_vulkan (void)
     }
 
     /* Offscreen color+depth target (no viewport target in the Vulkan backend). */
-    SehleRenderTarget *tgt = (SehleRenderTarget *) sehle_render_target_texture_new(engine, width, height,
+    SehleRenderTarget *tgt = (SehleRenderTarget *) sehle_render_target_texture_new(engine, (const uint8_t *) "offscreen", width, height,
         SEHLE_TEXTURE_RGBA, SEHLE_TEXTURE_U8, 1, 0);
 
     SehleRenderContext ctx;

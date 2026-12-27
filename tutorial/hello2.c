@@ -215,7 +215,7 @@ main(int argc, const char **argv)
      * Create a render target for drawing into viewport/offscreen
      */
 #ifdef SEHLE_VULKAN
-    SehleRenderTarget *tgt = (SehleRenderTarget *) sehle_render_target_texture_new(engine, width, height, SEHLE_TEXTURE_RGBA, SEHLE_TEXTURE_U8, 1, 0);
+    SehleRenderTarget *tgt = (SehleRenderTarget *) sehle_render_target_texture_new(engine, (const uint8_t *) "offscreen", width, height, SEHLE_TEXTURE_RGBA, SEHLE_TEXTURE_U8, 1, 0);
 #else
     SehleRenderTarget *tgt = sehle_render_target_new_viewport(engine, width, height);
 #endif
