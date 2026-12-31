@@ -56,6 +56,10 @@ struct _SehleRenderTargetTexture {
 	 * DEPTH_STENCIL_READ_ONLY_OPTIMAL afterwards so it can be sampled later
 	 * (shadow maps). The subpass attachment reference remains the write layout. */
 	unsigned int depth_sample : 1;
+	/* Vulkan: load the color attachment instead of clearing it (preserves
+	 * already-rendered content so a later pass, e.g. the UI overlay, draws on
+	 * top of the scene). GL re-binds the FBO which loads implicitly. */
+	unsigned int load_colors : 1;
 };
 
 struct _SehleRenderTargetTextureClass {
@@ -109,6 +113,13 @@ SehleTexture2D *sehle_render_target_texture_replace_color (SehleRenderTargetText
  * Not allowed if render target has no depth of depth is framebuffer
  */
 SehleTexture2D *sehle_render_target_texture_replace_depth (SehleRenderTargetTexture *ttex, SehleTexture2D *new_texture);
+
+/*
+ * Select LOAD (preserve existing color) vs CLEAR for the next render pass. On
+ * GL this is a no-op (the FBO reloads its attachments implicitly); on Vulkan it
+ * forces the color attachment load-op for the next constructed render pass.
+ */
+void sehle_render_target_texture_set_load (SehleRenderTargetTexture *ttex, unsigned int load_colors);
 
 #ifdef __cplusplus
 };

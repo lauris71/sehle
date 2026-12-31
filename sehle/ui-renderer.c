@@ -21,6 +21,13 @@
 
 #include <sehle/ui-renderer.h>
 
+#ifdef SEHLE_VULKAN
+#include <sehle/render-target-texture.h>
+#include <sehle/vk/vulkan-internal.h>
+#include <sehle/vk/vulkan-record.h>
+#include <sehle/vk/vulkan-material.h>
+#endif
+
 static void ui_renderer_class_init (SehleUIRendererClass *klass);
 static void ui_renderer_init (SehleUIRendererClass *klass, SehleUIRenderer *rend);
 /* AZObject implementation */
@@ -75,6 +82,12 @@ ui_renderer_shutdown (AZObject *obj)
 		az_object_unref ((AZObject *) rend->tex);
 		rend->tex = NULL;
 	}
+#ifdef SEHLE_VULKAN
+	if (rend->vk_material) {
+		sehle_vk_material_delete (rend->vk_material);
+		rend->vk_material = NULL;
+	}
+#endif
 	az_object_unref (AZ_OBJECT (rend->target));
 	rend->target = NULL;
 }
@@ -167,6 +180,18 @@ sehle_ui_renderer_set_texture (SehleUIRenderer *rend, SehleTexture2D *tex)
 			rend->attribs = sehle_vertex_buffer_map (rend->va[0]->vbufs[0], SEHLE_BUFFER_WRITE);
 		}
 	}
+#ifdef SEHLE_VULKAN
+	/* Bind the texture into the UI's own descriptor set (binding 3). The
+	 * uirenderer has no material, so it owns a private set for this. */
+	if (rend->engine && rend->engine->vk) {
+		SehleVkEngine *vk = rend->engine->vk;
+		if (!rend->vk_material) rend->vk_material = sehle_vk_material_new (vk);
+		if (rend->vk_material) {
+			sehle_vk_material_set_sampler (rend->vk_material, SEHLE_VK_SAMPLER_COLOR,
+				rend->tex ? &rend->tex->texture : NULL);
+		}
+	}
+#endif
 }
 
 void
@@ -182,6 +207,12 @@ sehle_ui_renderer_finish (SehleUIRenderer *rend)
 		rend->attribs = NULL;
 	}
 	rend->n_rects = 0;
+#ifdef SEHLE_VULKAN
+	if (rend->vk_frame_active) {
+		sehle_vk_frame_end (rend->engine->vk);
+		rend->vk_frame_active = 0;
+	}
+#endif
 }
 
 void
@@ -244,6 +275,38 @@ sehle_ui_renderer_draw (SehleUIRenderer *rend)
 	if (rend->tex) {
 		sehle_engine_set_texture (rend->engine, 0, &rend->tex->texture);
 	}
+#ifdef SEHLE_VULKAN
+	/* UIRenderer bypasses the render context and draws straight into its target,
+	 * so it opens/closes the Vulkan render pass itself. The first draw of a
+	 * batch LOADs the target's existing color (preserving the scene underneath);
+	 * later draws in the same batch join the same pass. */
+	if (rend->engine && rend->engine->vk) {
+		SehleVkEngine *vk = rend->engine->vk;
+		if (!rend->vk_frame_active) {
+			if (SEHLE_IS_RENDER_TARGET_TEXTURE (rend->target)) {
+				sehle_render_target_texture_set_load ((SehleRenderTargetTexture *) rend->target, 1);
+			}
+			sehle_vk_frame_begin (vk, rend->target, 0, 0, NULL);
+			/* Restore CLEAR so the next frame's scene light pass clears again. */
+			if (SEHLE_IS_RENDER_TARGET_TEXTURE (rend->target)) {
+				sehle_render_target_texture_set_load ((SehleRenderTargetTexture *) rend->target, 0);
+			}
+			rend->vk_frame_active = 1;
+			/* frame_begin resets push_size, so (re)write the overlay uniforms
+			 * here. The GL shaders default vertex_transform to (0,0,1,1); Vulkan
+			 * push constants have no default. The Y-flip is applied inside the
+			 * overlay vertex shader itself. */
+			static const float identity_transform[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+			sehle_program_setUniform4fv (rend->prog, SEHLE_PROGRAM_OVERLAY_VERTEX_TRANSFORM, 1, identity_transform);
+			sehle_program_setUniform4fv (rend->prog, SEHLE_PROGRAM_OVERLAY_TEX_TRANSFORM, 1, identity_transform);
+		}
+		/* Bind the UI's private descriptor set (main texture or white fallback). */
+		if (!rend->vk_material) rend->vk_material = sehle_vk_material_new (vk);
+		if (rend->vk_material) {
+			vk->current_material_set = sehle_vk_material_set (rend->vk_material);
+		}
+	}
+#endif
 	sehle_vertex_array_render_triangles (rend->va[1], 1, 0, rend->n_rects * 6);
 	rend->n_rects = 0;
 }

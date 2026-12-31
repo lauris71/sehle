@@ -15,12 +15,12 @@
 #endif
 
 layout(push_constant) uniform MaterialParams {
-	vec4 vertex_transform;
+	layout(offset = 0) vec4 vertex_transform;
 #if HAS_TEXTURE
-	vec4 tex_transform;
+	layout(offset = 16) vec4 tex_transform;
 #endif
 #if HAS_DEPTH
-	float depth;
+	layout(offset = 32) float depth;
 #endif
 };
 
@@ -43,7 +43,10 @@ layout(location=4) out vec4 interpolatedColor;
 void main()
 {
 	vec2 v = vertex_transform.xy + vertex_transform.zw * vertex;
-	gl_Position = vec4(v, depth, 1.0);
+	// OpenGL NDC is Y-up; Vulkan is Y-down. The UI renderer writes the same
+	// GL-clip NDC for both backends, so negate Y to match the GL image (the
+	// counterpart of the clip-correction applied to projected geometry).
+	gl_Position = vec4(v.x, -v.y, depth, 1.0);
 #if HAS_TEXTURE
 	vec2 t = tex_transform.xy + tex_transform.zw * texcoord;
 	interpolatedTexCoord = t;

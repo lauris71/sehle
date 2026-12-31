@@ -3,7 +3,7 @@
 /*
  * Sehle tutorial 7
  *
- * Planar reflections via the scene renderer.
+ * Deferred rendering + shadows + planar reflections.
  */
 
 #include <stdio.h>

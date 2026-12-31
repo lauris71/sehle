@@ -18,20 +18,21 @@
 #endif
 
 layout(push_constant) uniform MaterialParams {
+	layout(offset = 0) float _ui_pad; /* keep the block non-empty when all fragment members are #if'd out */
 #if !HAS_COLORS
-	vec4 primary;
+	layout(offset = 48) vec4 primary;
 #endif
 #if HAS_MASK
-	vec4 secondary[3];
+	layout(offset = 64) vec4 secondary[3];
 #endif
 #if HAS_EXPOSURE
-	float lwmax;
-	float gamma;
+	layout(offset = 112) float lwmax;
+	layout(offset = 116) float gamma;
 #endif
 };
 
 #if HAS_TEXTURE
-layout(set=0, binding=1) uniform sampler2D tex;
+layout(set=0, binding=3) uniform sampler2D tex;
 layout(location=2) in vec2 interpolatedTexCoord;
 #endif
 

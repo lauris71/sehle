@@ -194,7 +194,7 @@ render_target_texture_build_vk (SehleRenderTargetTexture *ttex)
 	sehle_vk_render_target_configure (ttex->render_target.vk,
 		ttex->render_target.width, ttex->render_target.height,
 		color_view != VK_NULL_HANDLE ? 1 : 0, color_formats, color_views,
-		VK_ATTACHMENT_LOAD_OP_CLEAR,
+		ttex->load_colors ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR,
 		depth_format, depth_view,
 		ttex->depth_read_only ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR,
 		ttex->depth_read_only ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE,
@@ -364,4 +364,14 @@ sehle_render_target_texture_replace_depth (SehleRenderTargetTexture *ttex, Sehle
 	SehleTexture2D *old_texture = sehle_render_target_texture_get_depth (ttex);
 	sehle_render_target_texture_set_depth (ttex, 1, new_texture);
 	return old_texture;
+}
+
+void
+sehle_render_target_texture_set_load (SehleRenderTargetTexture *ttex, unsigned int load_colors)
+{
+	arikkei_return_if_fail (ttex != NULL);
+	load_colors = load_colors ? 1 : 0;
+	if (load_colors == ttex->load_colors) return;
+	ttex->load_colors = load_colors;
+	sehle_resource_set_sate (&ttex->render_target.resource, SEHLE_RESOURCE_STATE_MODIFIED);
 }

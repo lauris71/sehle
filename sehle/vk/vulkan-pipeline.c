@@ -698,6 +698,7 @@ program_family (SehleProgram *prog)
 	if (strstr (id, "Sehle::Light_")) return 4;
 	if (strstr (id, "Sehle::Occlusion")) return 6;
 	if (strstr (id, "Sehle::Mirror")) return 7;
+	if (strstr (id, "Sehle::OverlayProgram")) return 8;
 	return 0;
 }
 
@@ -837,6 +838,45 @@ sehle_vk_uniform_resolve (SehleProgram *prog, const char *name, unsigned int *ti
 			*tier = SEHLE_VK_UNIFORM_SAMPLER; *offset = SEHLE_VK_BINDING_SAMPLER_BASE; return 1;
 		}
 		/* Fall through for o2v / o2v_projection (generic per-object mappings). */
+	}
+
+	/* Overlay/UI program (family 8): no projection, no material set; the vertex
+	 * stage transforms NDC positions (vertex_transform/tex_transform/depth) and
+	 * the fragment stage tints (primary/secondary/lwmax/gamma) from the shared
+	 * push buffer. `tex` samples binding 3 (the color sampler slot). */
+	if (family == 8) {
+		if (!strcmp (name, "vertex_transform")) {
+			*tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_OVERLAY_OFFSET_VERTEX_TRANSFORM;
+			*components = 4; *stride = 4; return 1;
+		}
+		if (!strcmp (name, "tex_transform")) {
+			*tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_OVERLAY_OFFSET_TEX_TRANSFORM;
+			*components = 4; *stride = 4; return 1;
+		}
+		if (!strcmp (name, "depth")) {
+			*tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_OVERLAY_OFFSET_DEPTH;
+			*components = 1; *stride = 1; return 1;
+		}
+		if (!strcmp (name, "primary")) {
+			*tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_OVERLAY_OFFSET_PRIMARY;
+			*components = 4; *stride = 4; return 1;
+		}
+		if (!strcmp (name, "secondary")) {
+			*tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_OVERLAY_OFFSET_SECONDARY;
+			*components = 4; *stride = 4; return 1;
+		}
+		if (!strcmp (name, "lwmax")) {
+			*tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_OVERLAY_OFFSET_LWMAX;
+			*components = 1; *stride = 1; return 1;
+		}
+		if (!strcmp (name, "gamma")) {
+			*tier = SEHLE_VK_UNIFORM_PUSH; *offset = SEHLE_VK_OVERLAY_OFFSET_GAMMA;
+			*components = 1; *stride = 1; return 1;
+		}
+		if (!strcmp (name, "tex")) {
+			*tier = SEHLE_VK_UNIFORM_SAMPLER; *offset = SEHLE_VK_BINDING_SAMPLER_BASE; return 1;
+		}
+		return 0;
 	}
 
 	/* Samplers. */

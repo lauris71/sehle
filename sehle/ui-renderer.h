@@ -24,6 +24,10 @@ typedef struct _SehleUIRendererClass SehleUIRendererClass;
 
 #include <az/object.h>
 
+#ifdef SEHLE_VULKAN
+typedef struct _SehleVkMaterial SehleVkMaterial;
+#endif
+
 #define SEHLE_UI_RENDERER_DEFAULT_FLAGS ((SEHLE_RENDER_STATE_DEFAULT | SEHLE_BLEND) & ~(SEHLE_DEPTH_TEST | SEHLE_DEPTH_WRITE))
 
 #ifdef __cplusplus
@@ -45,6 +49,14 @@ struct _SehleUIRenderer {
 	/* Current stream */
 	float *attribs;
 	unsigned int n_rects;
+
+#ifdef SEHLE_VULKAN
+	/* Private Vulkan descriptor set carrying the UI texture (binding 3);
+	 * created lazily on first use. */
+	SehleVkMaterial *vk_material;
+	/* True while a Vulkan render pass (LOAD-on-top) is open for this batch. */
+	unsigned int vk_frame_active : 1;
+#endif
 };
 
 struct _SehleUIRendererClass {

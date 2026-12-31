@@ -154,6 +154,24 @@ typedef struct _SehleVkObjectParams {
 #define SEHLE_VK_MIRROR_OFFSET_COLOR                    192  /* vec4 */
 #define SEHLE_VK_MIRROR_OFFSET_HAS_REFLECTION           208  /* float */
 
+/* ---------------------------------------------------------------------------
+ * Overlay (UI) push block (family 8).
+ *
+ * The UI renderer writes GL-clip NDC directly, so this program has no
+ * projection. The vertex and fragment stages share one push buffer, so their
+ * members are placed at non-overlapping offsets: the vertex stage reads
+ * vertex_transform/tex_transform/depth (0..36) and the fragment stage reads
+ * primary/secondary/lwmax/gamma (48..120). Keep in sync with
+ * shaders-vk/overlay-vertex.glsl and shaders-vk/overlay-fragment.glsl.
+ */
+#define SEHLE_VK_OVERLAY_OFFSET_VERTEX_TRANSFORM 0    /* vec4 */
+#define SEHLE_VK_OVERLAY_OFFSET_TEX_TRANSFORM    16   /* vec4 */
+#define SEHLE_VK_OVERLAY_OFFSET_DEPTH            32   /* float */
+#define SEHLE_VK_OVERLAY_OFFSET_PRIMARY          48   /* vec4 */
+#define SEHLE_VK_OVERLAY_OFFSET_SECONDARY        64   /* vec4[3] */
+#define SEHLE_VK_OVERLAY_OFFSET_LWMAX            112  /* float */
+#define SEHLE_VK_OVERLAY_OFFSET_GAMMA            116  /* float */
+
 /* Descriptor bindings for the light program's descriptor set (GBuffer samplers
  * 0..3, plus shadow/density 5/6; binding 4 is a reserved gap). */
 #define SEHLE_VK_LIGHT_BINDING_DEPTH 0
